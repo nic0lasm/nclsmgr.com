@@ -41,11 +41,13 @@ export function proxy(request: NextRequest) {
   return response;
 }
 
+// jeu/ : fichiers statiques de public/jeu/, sans langue ni nonce ; leur politique vient de
+// next.config.ts et de Caddy (src/lib/jeu.ts).
 export const config = {
   matcher: [
     {
       source:
-        "/((?!_next/static|_next/image|healthz|favicon.ico|apple-icon.png|robots.txt|sitemap.xml|\\.well-known).*)",
+        "/((?!_next/static|_next/image|healthz|favicon.ico|apple-icon.png|robots.txt|sitemap.xml|\\.well-known|jeu/).*)",
       missing: [
         { type: "header", key: "next-router-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },

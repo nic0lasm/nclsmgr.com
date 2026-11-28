@@ -29,6 +29,8 @@ RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /us
   && chmod 700 /data/base /data/prive
 COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
+# Fichiers statiques servis tels quels (jeu Gran Theft Praline, voir src/lib/jeu.ts).
+COPY --from=build --chown=node:node /app/public ./public
 # Services auxiliaires (courrier), lancés par Compose avec la même image.
 COPY --from=build --chown=node:node /app/dist/ ./
 # Le service courrier charge better-sqlite3 depuis la sortie autonome de Next ; lien relatif à node_modules.

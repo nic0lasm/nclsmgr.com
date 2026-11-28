@@ -19,18 +19,21 @@ Ce qui reste à faire et les critères de sortie sont dans [ROADMAP.md](ROADMAP.
 
 ## Contenu du site
 
-| Rubrique     | Contenu                                                                    | Accès              |
-| ------------ | -------------------------------------------------------------------------- | ------------------ |
-| Accueil      | Présentation courte, sécurité du site, référentiels suivis, code source    | Public             |
-| CV           | Présentation, parcours, compétences cyber et souveraineté, formations      | Public             |
-| Portfolio    | Études de cas anonymisées, classées par thème                              | Public             |
-| Articles     | Notes d'expertise sur le pilotage, la cybersécurité et l'hébergement       | Public             |
-| Contact      | Formulaire auto-hébergé                                                    | Public             |
-| Dev          | Projets personnels et dépôts publics, dans le menu principal               | Public             |
-| Frontfall    | Jeu de stratégie multijoueur, publié depuis son propre dépôt               | Public             |
-| Espace privé | Version du site adaptée à son destinataire, avec documents complémentaires | Sur lien personnel |
+| Rubrique           | Contenu                                                                    | Accès              |
+| ------------------ | -------------------------------------------------------------------------- | ------------------ |
+| Accueil            | Présentation courte, sécurité du site, référentiels suivis, code source    | Public             |
+| CV                 | Présentation, parcours, compétences cyber et souveraineté, formations      | Public             |
+| Portfolio          | Études de cas anonymisées, classées par thème                              | Public             |
+| Articles           | Notes d'expertise sur le pilotage, la cybersécurité et l'hébergement       | Public             |
+| Contact            | Formulaire auto-hébergé                                                    | Public             |
+| Dev                | Projets personnels et dépôts publics, dans le menu principal               | Public             |
+| Frontfall          | Jeu de stratégie multijoueur, publié depuis son propre dépôt               | Public             |
+| Espace privé       | Version du site adaptée à son destinataire, avec documents complémentaires | Sur lien personnel |
+| Gran Theft Praline | Jeu en three.js, page statique hors menu, hors plan du site et non indexée | Sur lien direct    |
 
 Le site est rédigé en français et en anglais. L'espace privé s'ouvre par un lien personnel que je transmets moi-même, valable pour une durée limitée et révocable à tout moment.
+
+Gran Theft Praline est construit depuis son dépôt par `scripts/importer-jeu-praline.sh`, qui dépose le résultat dans `public/jeu/`. La page n'est liée nulle part et renvoie `noindex`, mais son adresse figure dans ce dépôt public : elle est discrète, pas secrète.
 
 ## Principes de sécurité
 
