@@ -96,6 +96,17 @@ contient "préproduction : /frontfall-next redirigé" "$(jeu -o /dev/null -w '%{
 contient "préproduction : métriques et administration fermées" "$(jeu -o /dev/null -w '%{http_code}' "$u/frontfall-next/metrics") $(jeu -o /dev/null -w '%{http_code}' "$u/frontfall-next/admin/maintenance")" "404 404"
 contient "jeu : la production ne sert pas la préproduction" "$(jeu "$u/frontfall/assets/index-abc.js")" "frontfall /assets/index-abc.js" "frontfall-next"
 
+# Gran Theft Praline : servi par l'application, Caddy impose sa politique et le noindex.
+p="$u/jeu/praline-05235164"
+attendre "praline : politique du jeu" "style-src 'self'; img-src 'self' data: blob:;" "$p"
+attendre "praline en prefetch : politique du jeu" "object-src 'none'" -H "Purpose: prefetch" "$p"
+attendre "praline : ressources sous la politique du jeu" "media-src 'self' blob:" "$p/assets/index-abc.js"
+contient "praline : politique sans nonce" "$(csp "$p")" "frame-ancestors 'none'" "nonce-essai" "unsafe-inline"
+contient "praline : non indexée" "$(jeu -o /dev/null -D - "$p" | tr -d '\r' | grep -i '^x-robots-tag:')" "noindex"
+contient "praline : ressources non indexées" "$(jeu -o /dev/null -D - "$p/assets/index-abc.js" | tr -d '\r' | grep -i '^x-robots-tag:')" "noindex"
+contient "praline : ressources immuables" "$(jeu -o /dev/null -D - "$p/assets/index-abc.js" | tr -d '\r' | grep -i '^cache-control:')" "immutable"
+contient "praline : barre finale redirigée" "$(jeu -o /dev/null -w '%{http_code} %{redirect_url}' "$p/")" "301 https://nclsmgr.com:$port/jeu/praline-05235164"
+
 # Rien ne nomme le serveur dans la réponse.
 reponse=$(curl -sk --noproxy "*" --resolve "nclsmgr.com:$port:127.0.0.1" -o /dev/null -D - "$u/fr/cv" | tr -d '\r')
 if printf '%s\n' "$reponse" | grep -qiE '^(server|via):'; then

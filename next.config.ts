@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 import { reglesEnTetesEspace } from "./src/lib/espace/en-tetes";
+import { reecrituresJeu, reglesEnTetesJeu } from "./src/lib/jeu";
 
 const nextConfig: NextConfig = {
   output: "standalone",
@@ -15,7 +16,11 @@ const nextConfig: NextConfig = {
   },
   // Non-indexation et absence de cache sur l'espace privé (à doubler par Caddy : voir en-tetes.ts).
   async headers() {
-    return reglesEnTetesEspace();
+    return [...reglesEnTetesEspace(), ...reglesEnTetesJeu()];
+  },
+  // Page du jeu statique (public/jeu/) : voir src/lib/jeu.ts.
+  async rewrites() {
+    return reecrituresJeu();
   },
 };
 

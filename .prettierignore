@@ -1,2 +1,4 @@
 pnpm-lock.yaml
 .next
+# Jeu construit ailleurs (scripts/importer-jeu-praline.sh), fichiers minifiés.
+public/jeu/
