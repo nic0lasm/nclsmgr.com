@@ -126,6 +126,12 @@ nclsmgr.com {
 	# Gran Theft Praline : jeu statique servi par l'application (public/jeu/), page non référencée.
 	# Mêmes en-têtes que next.config.ts (src/lib/jeu.ts), au cas où l'application les oublierait.
 	@praline path /jeu/praline-05235164 /jeu/praline-05235164/*
+	# Page protégée par mot de passe (identifiant nico). Le hachage bcrypt est public, comme le
+	# code du jeu : le mot de passe garde la page, pas le contenu des dépôts. La CI remplace le
+	# hachage par celui d'un mot de passe d'essai (PRALINE_HACHAGE).
+	basic_auth @praline bcrypt "Gran Theft Praline" {
+		nico {$PRALINE_HACHAGE:$2a$11$rJ5rKfev8gMt6ARSkQUxWei386Ulppxuba/YO4ZDeALrB7cmcHuuO}
+	}
 	header @praline {
 		>Content-Security-Policy "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com; media-src 'self' blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests"
 		>X-Robots-Tag "noindex, nofollow, noarchive, nosnippet"
@@ -133,7 +139,8 @@ nclsmgr.com {
 	}
 	redir /jeu/praline-05235164/ /jeu/praline-05235164 permanent
 	@pralineAssets path /jeu/praline-05235164/assets/*
-	header @pralineAssets >Cache-Control "public, max-age=31536000, immutable"
+	# private : Cloudflare ne doit pas servir ces fichiers sans mot de passe depuis son cache.
+	header @pralineAssets >Cache-Control "private, max-age=31536000, immutable"
 
 	# Préproduction du jeu (branche next), même politique, sur son propre conteneur.
 	redir /frontfall-next /frontfall-next/ permanent
