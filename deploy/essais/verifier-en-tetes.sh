@@ -112,7 +112,8 @@ contient "praline : politique sans nonce" "$(csp -u "$id" "$p")" "frame-ancestor
 contient "praline : non indexée" "$(jeu -o /dev/null -D - -u "$id" "$p" | tr -d '\r' | grep -i '^x-robots-tag:')" "noindex"
 contient "praline : ressources non indexées" "$(jeu -o /dev/null -D - -u "$id" "$p/assets/index-abc.js" | tr -d '\r' | grep -i '^x-robots-tag:')" "noindex"
 contient "praline : ressources immuables et privées" "$(jeu -o /dev/null -D - -u "$id" "$p/assets/index-abc.js" | tr -d '\r' | grep -i '^cache-control:')" "private, max-age=31536000, immutable"
-contient "praline : barre finale redirigée" "$(jeu -o /dev/null -w '%{http_code} %{redirect_url}' -u "$id" "$p/")" "301 https://nclsmgr.com:$port/jeu/praline-05235164"
+# En-tête explicite plutôt que -u : curl recopierait l'identifiant dans l'URL de redirection.
+contient "praline : barre finale redirigée" "$(jeu -o /dev/null -w '%{http_code} %{redirect_url}' -H "Authorization: Basic $(printf '%s' "$id" | base64)" "$p/")" "301 https://nclsmgr.com:$port/jeu/praline-05235164"
 
 # Rien ne nomme le serveur dans la réponse.
 reponse=$(curl -sk --noproxy "*" --resolve "nclsmgr.com:$port:127.0.0.1" -o /dev/null -D - "$u/fr/cv" | tr -d '\r')
