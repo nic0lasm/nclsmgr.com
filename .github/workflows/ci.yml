@@ -59,6 +59,9 @@ jobs:
             -v /tmp/certs:/certs:ro \
             "$image" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
       - name: Vérifier les en-têtes servis et transmis
+        env:
+          # Hachage bcrypt du mot de passe d'essai « essai » pour la page du jeu protégée.
+          PRALINE_HACHAGE: $2a$04$rG2FTFFzKIoviKMjlhg9KulNvIfKboFTOgi9mDt3dT9./UyMPb6d6
         run: |
           image=$(grep -oE 'image: caddy:[^ ]+' deploy/compose.yaml | cut -d' ' -f2)
           docker network create essai
@@ -69,12 +72,14 @@ jobs:
           docker run -d --name frontfall-next --network essai \
             -v "$PWD/deploy/essais/frontfall-next-factice.caddy:/etc/caddy/Caddyfile:ro" "$image"
           docker run -d --name caddy --network essai -p 8443:443 \
+            -e PRALINE_HACHAGE="$PRALINE_HACHAGE" \
             -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
             -v "/tmp/cloudflare-ips.caddy:/etc/caddy/cloudflare-ips.caddy:ro" \
             -v /tmp/certs:/certs:ro "$image"
           # Seconde instance qui tient les adresses privées, donc l'essai, pour une plage Cloudflare.
           echo "trusted_proxies static private_ranges" > /tmp/cloudflare-essai.caddy
           docker run -d --name caddy-cf --network essai -p 8444:443 \
+            -e PRALINE_HACHAGE="$PRALINE_HACHAGE" \
             -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
             -v "/tmp/cloudflare-essai.caddy:/etc/caddy/cloudflare-ips.caddy:ro" \
             -v /tmp/certs:/certs:ro "$image"
