@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 import { reglesEnTetesEspace } from "./src/lib/espace/en-tetes";
-import { reecrituresJeu, reglesEnTetesJeu } from "./src/lib/jeu";
+import { redirectionsJeu, reecrituresJeu, reglesEnTetesJeu } from "./src/lib/jeu";
 
 const nextConfig: NextConfig = {
   output: "standalone",
@@ -18,7 +18,10 @@ const nextConfig: NextConfig = {
   async headers() {
     return [...reglesEnTetesEspace(), ...reglesEnTetesJeu()];
   },
-  // Page du jeu statique (public/jeu/) : voir src/lib/jeu.ts.
+  // Page du jeu statique (public/praline/) : voir src/lib/jeu.ts.
+  async redirects() {
+    return redirectionsJeu();
+  },
   async rewrites() {
     return reecrituresJeu();
   },

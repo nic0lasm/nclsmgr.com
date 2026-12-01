@@ -15,7 +15,7 @@ const eslintConfig = defineConfig([
     // Service courrier construit par esbuild (pnpm build:courrier).
     "dist/**",
     // Jeu construit ailleurs (scripts/importer-jeu-praline.sh), fichiers minifiés.
-    "public/jeu/**",
+    "public/praline/**",
   ]),
 ]);
 
