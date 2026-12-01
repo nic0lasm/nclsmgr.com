@@ -1,7 +1,14 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ANCIEN_CHEMIN_JEU, CHEMIN_JEU, EN_TETES_JEU, redirectionsJeu, reglesEnTetesJeu, reecrituresJeu } from "./jeu";
+import {
+  ANCIEN_CHEMIN_JEU,
+  CHEMIN_JEU,
+  EN_TETES_JEU,
+  redirectionsJeu,
+  reglesEnTetesJeu,
+  reecrituresJeu,
+} from "./jeu";
 
 const dossier = join(process.cwd(), "public", CHEMIN_JEU);
 

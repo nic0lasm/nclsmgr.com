@@ -3,4 +3,4 @@ name: Analyse du site
 paths-ignore:
   # Gran Theft Praline déjà construit et minifié (three.js compris), importé par
   # scripts/importer-jeu-praline.sh ; son code source est analysé dans son propre dépôt.
-  - public/jeu
+  - public/praline
