@@ -29,7 +29,8 @@ describe("jeu Gran Theft Praline", () => {
     expect(csp).toBe(
       EN_TETES_JEU["Content-Security-Policy"]
         .replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'")
-        .replace("connect-src 'self'", "connect-src 'self' blob:"),
+        .replace("connect-src 'self'", "connect-src 'self' blob:")
+        .replace("worker-src 'self'", "worker-src 'self' blob:"),
     );
     expect(csp).not.toMatch(/'unsafe-eval'|unsafe-inline/);
     expect(EN_TETES_JEU_NEXT["X-Robots-Tag"]).toBe(EN_TETES_JEU["X-Robots-Tag"]);

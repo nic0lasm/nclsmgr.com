@@ -120,6 +120,7 @@ contient "prototype : page fermée sans mot de passe" "$(jeu -o /dev/null -w '%{
 contient "prototype : tuiles fermées sans mot de passe" "$(jeu -o /dev/null -w '%{http_code}' "$n/tuiles/bellecour/tileset.json")" "401"
 attendre "prototype : WebAssembly admis" "script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com;" -u "$id" "$n"
 attendre "prototype : textures des tuiles lues par blob:" "connect-src 'self' blob: https://cloudflareinsights.com;" -u "$id" "$n"
+attendre "prototype : workers du décodeur KTX2" "worker-src 'self' blob:;" -u "$id" "$n"
 contient "prototype : ni eval ni script en ligne" "$(csp -u "$id" "$n/assets/index-abc.js")" "frame-ancestors 'none'" "'unsafe-eval'" "unsafe-inline" "nonce-essai"
 contient "praline : jeu sans WebAssembly" "$(csp -u "$id" "$p")" "script-src 'self' https://static.cloudflareinsights.com;" "wasm-unsafe-eval"
 contient "prototype : non indexé" "$(jeu -o /dev/null -D - -u "$id" "$n" | tr -d '\r' | grep -i '^x-robots-tag:')" "noindex"
