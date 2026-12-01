@@ -22,17 +22,40 @@ export const EN_TETES_JEU = {
   "Referrer-Policy": "same-origin",
 } as const;
 
+/** Prototype du nouveau moteur (dossier web-next/ du dépôt), publié sous CHEMIN_JEU_NEXT. */
+export const CHEMIN_JEU_NEXT = `${CHEMIN_JEU}/next`;
+
+/**
+ * Même politique que le jeu, plus la compilation de WebAssembly (moteur physique Jolt) :
+ * 'wasm-unsafe-eval' n'autorise pas eval() en JavaScript.
+ */
+export const EN_TETES_JEU_NEXT = {
+  ...EN_TETES_JEU,
+  "Content-Security-Policy": EN_TETES_JEU["Content-Security-Policy"].replace(
+    "script-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+  ),
+} as const;
+
 type EnTetes = Record<string, string>;
 
 function liste(enTetes: EnTetes) {
   return Object.entries(enTetes).map(([key, value]) => ({ key, value }));
 }
 
-/** Règles pour headers() de next.config.ts : la page et tous ses fichiers. */
+/**
+ * Règles pour headers() de next.config.ts : la page et tous ses fichiers. Le prototype vient
+ * après : pour un même en-tête, Next.js retient la dernière règle qui s'applique.
+ */
 export function reglesEnTetesJeu() {
   return [
     { source: CHEMIN_JEU, headers: liste({ ...EN_TETES_JEU, "Cache-Control": "no-cache" }) },
     { source: `${CHEMIN_JEU}/:chemin*`, headers: liste(EN_TETES_JEU) },
+    {
+      source: CHEMIN_JEU_NEXT,
+      headers: liste({ ...EN_TETES_JEU_NEXT, "Cache-Control": "no-cache" }),
+    },
+    { source: `${CHEMIN_JEU_NEXT}/:chemin*`, headers: liste(EN_TETES_JEU_NEXT) },
   ];
 }
 
@@ -46,5 +69,8 @@ export function redirectionsJeu() {
 
 /** Next ne sert pas index.html pour un dossier de public/ : la page est réécrite vers lui. */
 export function reecrituresJeu() {
-  return [{ source: CHEMIN_JEU, destination: `${CHEMIN_JEU}/index.html` }];
+  return [
+    { source: CHEMIN_JEU, destination: `${CHEMIN_JEU}/index.html` },
+    { source: CHEMIN_JEU_NEXT, destination: `${CHEMIN_JEU_NEXT}/index.html` },
+  ];
 }

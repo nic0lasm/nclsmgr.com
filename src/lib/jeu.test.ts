@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import {
   ANCIEN_CHEMIN_JEU,
   CHEMIN_JEU,
+  CHEMIN_JEU_NEXT,
   EN_TETES_JEU,
+  EN_TETES_JEU_NEXT,
   redirectionsJeu,
   reglesEnTetesJeu,
   reecrituresJeu,
@@ -22,10 +24,28 @@ describe("jeu Gran Theft Praline", () => {
     expect(csp).not.toContain("unsafe-eval");
   });
 
+  it("n'admet pour le prototype que WebAssembly en plus", () => {
+    const csp = EN_TETES_JEU_NEXT["Content-Security-Policy"];
+    expect(csp).toBe(
+      EN_TETES_JEU["Content-Security-Policy"].replace(
+        "script-src 'self'",
+        "script-src 'self' 'wasm-unsafe-eval'",
+      ),
+    );
+    expect(csp).not.toMatch(/'unsafe-eval'|unsafe-inline/);
+    expect(EN_TETES_JEU_NEXT["X-Robots-Tag"]).toBe(EN_TETES_JEU["X-Robots-Tag"]);
+    expect(CHEMIN_JEU_NEXT).toBe("/praline/next");
+  });
+
   it("n'est pas indexé", () => {
     expect(EN_TETES_JEU["X-Robots-Tag"]).toMatch(/^noindex/);
     const regles = reglesEnTetesJeu();
-    expect(regles.map((r) => r.source)).toEqual([CHEMIN_JEU, `${CHEMIN_JEU}/:chemin*`]);
+    expect(regles.map((r) => r.source)).toEqual([
+      CHEMIN_JEU,
+      `${CHEMIN_JEU}/:chemin*`,
+      CHEMIN_JEU_NEXT,
+      `${CHEMIN_JEU_NEXT}/:chemin*`,
+    ]);
     for (const r of regles) {
       expect(r.headers).toContainEqual({
         key: "X-Robots-Tag",
@@ -34,6 +54,7 @@ describe("jeu Gran Theft Praline", () => {
     }
     expect(reecrituresJeu()).toEqual([
       { source: CHEMIN_JEU, destination: `${CHEMIN_JEU}/index.html` },
+      { source: CHEMIN_JEU_NEXT, destination: `${CHEMIN_JEU_NEXT}/index.html` },
     ]);
   });
 
@@ -56,5 +77,17 @@ describe("jeu Gran Theft Praline", () => {
       expect(existsSync(join(process.cwd(), "public", lien))).toBe(true);
     }
     expect(readdirSync(join(dossier, "assets")).some((f) => f.endsWith(".glb"))).toBe(true);
+  });
+
+  it("publie le prototype avec ses fichiers sous son propre chemin", () => {
+    const html = readFileSync(join(process.cwd(), "public", CHEMIN_JEU_NEXT, "index.html"), "utf8");
+    expect(html).toContain('<meta name="robots" content="noindex, nofollow">');
+    expect(html).not.toMatch(/<style|style="|<script>(?!<\/script>)/);
+    const liens = [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]);
+    expect(liens.length).toBeGreaterThan(0);
+    for (const lien of liens) {
+      expect(lien.startsWith(`${CHEMIN_JEU_NEXT}/`)).toBe(true);
+      expect(existsSync(join(process.cwd(), "public", lien))).toBe(true);
+    }
   });
 });

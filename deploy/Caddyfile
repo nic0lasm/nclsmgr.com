@@ -131,19 +131,41 @@ nclsmgr.com {
 	@praline path /praline /praline/*
 	# Page protégée par mot de passe (identifiant nico). Le hachage bcrypt est public, comme le
 	# code du jeu : le mot de passe garde la page, pas le contenu des dépôts. La CI remplace le
-	# hachage par celui d'un mot de passe d'essai (PRALINE_HACHAGE).
+	# hachage par celui d'un mot de passe d'essai (PRALINE_HACHAGE). Il couvre aussi le prototype
+	# (/praline/next) et ses tuiles.
 	basic_auth @praline bcrypt "Gran Theft Praline" {
 		nico {$PRALINE_HACHAGE:$2a$11$rJ5rKfev8gMt6ARSkQUxWei386Ulppxuba/YO4ZDeALrB7cmcHuuO}
 	}
-	header @praline {
+	@pralineJeu {
+		path /praline /praline/*
+		not path /praline/next /praline/next/*
+	}
+	header @pralineJeu {
 		>Content-Security-Policy "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com; media-src 'self' blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests"
 		>X-Robots-Tag "noindex, nofollow, noarchive, nosnippet"
 		>Referrer-Policy "same-origin"
 	}
+	# Prototype du nouveau moteur (public/praline/next/) : même politique, plus la compilation
+	# de WebAssembly (moteur physique), sans eval JavaScript.
+	@pralineNext path /praline/next /praline/next/*
+	header @pralineNext {
+		>Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com; media-src 'self' blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests"
+		>X-Robots-Tag "noindex, nofollow, noarchive, nosnippet"
+		>Referrer-Policy "same-origin"
+	}
 	redir /praline/ /praline permanent
-	@pralineAssets path /praline/assets/*
+	redir /praline/next/ /praline/next permanent
+	@pralineAssets path /praline/assets/* /praline/next/assets/*
 	# private : Cloudflare ne doit pas servir ces fichiers sans mot de passe depuis son cache.
 	header @pralineAssets >Cache-Control "private, max-age=31536000, immutable"
+	# Tuiles 3D du prototype (photomaillage 2023 de la Métropole de Lyon, environ 2 Go) : servies
+	# par leur propre conteneur (deploy/tuiles/), hors de l'image du site.
+	@pralineTuiles path /praline/next/tuiles/*
+	header @pralineTuiles >Cache-Control "private, max-age=86400"
+	handle @pralineTuiles {
+		uri strip_prefix /praline/next/tuiles
+		reverse_proxy praline-tuiles:8080
+	}
 
 	# Préproduction du jeu (branche next), même politique, sur son propre conteneur.
 	redir /frontfall-next /frontfall-next/ permanent
