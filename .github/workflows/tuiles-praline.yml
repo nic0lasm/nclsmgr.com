@@ -2,7 +2,7 @@ name: Tuiles de Praline
 
 # Image des tuiles 3D du prototype du jeu (public/praline/next/) : le photomaillage 2023 de la
 # Métropole de Lyon, téléchargé depuis data.grandlyon.com et converti dans le repère du jeu par
-# tools/photomesh du dépôt Gran-Theft-Praline. Environ 2 Go : les tuiles ne passent ni par Git
+# tools/photomesh du dépôt Gran-Theft-Praline. Environ 0,8 Go une fois compressées : les tuiles ne passent ni par Git
 # ni par l'image du site. deploy/tuiles/zone.env fixe la zone, la version et les outils.
 on:
   push:
@@ -75,9 +75,12 @@ jobs:
           npm ci --no-audit --no-fund
           node select.mjs --name "$ZONE" --bbox "$EMPRISE"
           node reproject.mjs --name "$ZONE"
-          # Place pour l'image : seules les tuiles converties restent.
+          # Textures KTX2 (compressées jusque dans la carte graphique) et géométrie meshopt :
+          # environ 2,5 fois moins lourd à télécharger et en mémoire que les JPEG. Même chemin publié.
+          node compress.mjs --name "$ZONE" --jobs "$(nproc)"
+          # Place pour l'image : seules les tuiles compressées restent.
           mkdir -p "$GITHUB_WORKSPACE/deploy/tuiles/contenu"
-          mv "../../assets/geo/processed/photomesh/$ZONE/tiles" "$GITHUB_WORKSPACE/deploy/tuiles/contenu/$ZONE"
+          mv "../../assets/geo/processed/photomesh/$ZONE-ktx2/tiles" "$GITHUB_WORKSPACE/deploy/tuiles/contenu/$ZONE"
           rm -rf ../../assets/geo
           du -sh "$GITHUB_WORKSPACE/deploy/tuiles/contenu"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
