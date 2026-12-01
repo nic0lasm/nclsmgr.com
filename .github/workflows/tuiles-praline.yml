@@ -1,0 +1,100 @@
+name: Tuiles de Praline
+
+# Image des tuiles 3D du prototype du jeu (public/praline/next/) : le photomaillage 2023 de la
+# Métropole de Lyon, téléchargé depuis data.grandlyon.com et converti dans le repère du jeu par
+# tools/photomesh du dépôt Gran-Theft-Praline. Environ 2 Go : les tuiles ne passent ni par Git
+# ni par l'image du site. deploy/tuiles/zone.env fixe la zone, la version et les outils.
+on:
+  push:
+    branches: [main]
+    paths:
+      - deploy/tuiles/**
+      - .github/workflows/tuiles-praline.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tuiles-praline
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}/praline-tuiles
+
+jobs:
+  tuiles:
+    name: Construire et publier les tuiles
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lire la zone
+        id: zone
+        run: grep -E '^(VERSION|ZONE|EMPRISE|OUTILS)=' deploy/tuiles/zone.env >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Une version publiée ne change plus : pas de nouveau téléchargement de 2 Go.
+      - name: Version déjà publiée ?
+        id: existe
+        env:
+          VERSION: ${{ steps.zone.outputs.VERSION }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" > /dev/null 2>&1; then
+            echo "oui=true" >> "$GITHUB_OUTPUT"
+            echo "$IMAGE:$VERSION existe déjà."
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.existe.outputs.oui != 'true'
+        with:
+          repository: nic0lasm/Gran-Theft-Praline
+          ref: ${{ steps.zone.outputs.OUTILS }}
+          path: gtp
+          persist-credentials: false
+          sparse-checkout: tools/photomesh
+          lfs: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.existe.outputs.oui != 'true'
+        with:
+          node-version-file: .nvmrc
+      - name: Télécharger et convertir le photomaillage
+        if: steps.existe.outputs.oui != 'true'
+        env:
+          ZONE: ${{ steps.zone.outputs.ZONE }}
+          EMPRISE: ${{ steps.zone.outputs.EMPRISE }}
+        working-directory: gtp/tools/photomesh
+        run: |
+          npm ci --no-audit --no-fund
+          node select.mjs --name "$ZONE" --bbox "$EMPRISE"
+          node reproject.mjs --name "$ZONE"
+          # Place pour l'image : seules les tuiles converties restent.
+          mkdir -p "$GITHUB_WORKSPACE/deploy/tuiles/contenu"
+          mv "../../assets/geo/processed/photomesh/$ZONE/tiles" "$GITHUB_WORKSPACE/deploy/tuiles/contenu/$ZONE"
+          rm -rf ../../assets/geo
+          du -sh "$GITHUB_WORKSPACE/deploy/tuiles/contenu"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.existe.outputs.oui != 'true'
+      # Aucune commande RUN : les deux architectures se construisent sans émulation.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        if: steps.existe.outputs.oui != 'true'
+        with:
+          context: deploy/tuiles
+          platforms: linux/amd64,linux/arm64
+          provenance: false
+          push: true
+          tags: ${{ env.IMAGE }}:${{ steps.zone.outputs.VERSION }}
+      # Le serveur tire les images sans identifiants : la version doit être publique.
+      - name: Image lisible sans identifiants
+        env:
+          VERSION: ${{ steps.zone.outputs.VERSION }}
+        run: |
+          docker logout ghcr.io
+          docker buildx imagetools inspect "$IMAGE:$VERSION"
