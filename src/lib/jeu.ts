@@ -1,11 +1,14 @@
 // Gran Theft Praline : jeu three.js statique (dépôt nic0lasm/Gran-Theft-Praline, dossier web/),
 // publié sur une page non référencée : hors menu, hors sitemap, noindex.
-// Fichiers dans public/jeu/praline-05235164/, importés par scripts/importer-jeu-praline.sh.
+// Fichiers dans public/praline/, importés par scripts/importer-jeu-praline.sh.
 // Caddy pose les mêmes en-têtes sur le même chemin (deploy/Caddyfile).
 // Pas de « server-only » ici : next.config.ts importe ce fichier.
 
 /** Chemin public du jeu, sans barre finale. */
-export const CHEMIN_JEU = "/jeu/praline-05235164";
+export const CHEMIN_JEU = "/praline";
+
+/** Première adresse du jeu (jusqu'en décembre 2026), redirigée vers CHEMIN_JEU. */
+export const ANCIEN_CHEMIN_JEU = "/jeu/praline-05235164";
 
 /**
  * Le jeu est une page statique sans nonce : sa politique n'admet que ses propres fichiers
@@ -30,6 +33,14 @@ export function reglesEnTetesJeu() {
   return [
     { source: CHEMIN_JEU, headers: liste({ ...EN_TETES_JEU, "Cache-Control": "no-cache" }) },
     { source: `${CHEMIN_JEU}/:chemin*`, headers: liste(EN_TETES_JEU) },
+  ];
+}
+
+/** L'ancienne adresse, page et fichiers, mène à la nouvelle (Caddy fait de même). */
+export function redirectionsJeu() {
+  return [
+    { source: ANCIEN_CHEMIN_JEU, destination: CHEMIN_JEU, permanent: true },
+    { source: `${ANCIEN_CHEMIN_JEU}/:chemin*`, destination: CHEMIN_JEU, permanent: true },
   ];
 }
 

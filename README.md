@@ -33,7 +33,7 @@ Ce qui reste à faire et les critères de sortie sont dans [ROADMAP.md](ROADMAP.
 
 Le site est rédigé en français et en anglais. L'espace privé s'ouvre par un lien personnel que je transmets moi-même, valable pour une durée limitée et révocable à tout moment.
 
-Gran Theft Praline est construit depuis son dépôt par `scripts/importer-jeu-praline.sh`, qui dépose le résultat dans `public/jeu/`. La page n'est liée nulle part et renvoie `noindex`, mais son adresse figure dans ce dépôt public : elle est discrète, pas secrète.
+Gran Theft Praline est construit depuis son dépôt par `scripts/importer-jeu-praline.sh`, qui dépose le résultat dans `public/praline/` (servi sur `/praline`, l'ancienne adresse `/jeu/praline-05235164` y redirige). La page n'est liée nulle part et renvoie `noindex`, mais son adresse figure dans ce dépôt public : elle est discrète, pas secrète.
 
 ## Principes de sécurité
 

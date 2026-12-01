@@ -1,12 +1,12 @@
 #!/bin/sh
 # Construit Gran Theft Praline (dépôt nic0lasm/Gran-Theft-Praline, dossier web/) pour le chemin
-# du site et remplace public/jeu/praline-05235164/ par le résultat.
+# du site et remplace public/praline/ par le résultat.
 # Usage : scripts/importer-jeu-praline.sh CHEMIN_DU_CLONE_GRAN_THEFT_PRALINE
 # Le clone doit avoir le fichier LFS assets/geo/processed/rue-republique/rue-republique.glb.
 set -eu
 
 SOURCE="${1:?Chemin du clone Gran-Theft-Praline attendu}"
-BASE=/jeu/praline-05235164/
+BASE=/praline/
 CIBLE="$(cd "$(dirname "$0")/.." && pwd)/public${BASE%/}"
 
 if head -c 100 "$SOURCE/assets/geo/processed/rue-republique/rue-republique.glb" | grep -q "git-lfs"; then

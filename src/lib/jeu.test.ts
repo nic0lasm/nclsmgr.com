@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { CHEMIN_JEU, EN_TETES_JEU, reglesEnTetesJeu, reecrituresJeu } from "./jeu";
+import { ANCIEN_CHEMIN_JEU, CHEMIN_JEU, EN_TETES_JEU, redirectionsJeu, reglesEnTetesJeu, reecrituresJeu } from "./jeu";
 
 const dossier = join(process.cwd(), "public", CHEMIN_JEU);
 
@@ -27,6 +27,14 @@ describe("jeu Gran Theft Praline", () => {
     }
     expect(reecrituresJeu()).toEqual([
       { source: CHEMIN_JEU, destination: `${CHEMIN_JEU}/index.html` },
+    ]);
+  });
+
+  it("sert le jeu sur /praline et y redirige l'ancienne adresse", () => {
+    expect(CHEMIN_JEU).toBe("/praline");
+    expect(redirectionsJeu()).toEqual([
+      { source: ANCIEN_CHEMIN_JEU, destination: CHEMIN_JEU, permanent: true },
+      { source: `${ANCIEN_CHEMIN_JEU}/:chemin*`, destination: CHEMIN_JEU, permanent: true },
     ]);
   });
 
