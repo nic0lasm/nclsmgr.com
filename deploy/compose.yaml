@@ -118,10 +118,10 @@ services:
       start_interval: 2s
     networks: [statistiques]
 
-  # Tuiles 3D du prototype de Gran Theft Praline (/praline/next/tuiles/), environ 2 Go de
+  # Tuiles 3D du prototype de Gran Theft Praline (/praline/next/tuiles/), environ 0,8 Go de
   # fichiers statiques dans leur propre image (deploy/tuiles/, workflow « Tuiles de Praline »).
   praline-tuiles:
-    image: ghcr.io/nic0lasm/nclsmgr.com/praline-tuiles:bellecour-2023-1
+    image: ghcr.io/nic0lasm/nclsmgr.com/praline-tuiles:bellecour-2023-2
     restart: unless-stopped
     logging: *journal
     read_only: true
