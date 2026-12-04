@@ -114,7 +114,7 @@ contient "praline : ressources non indexées" "$(jeu -o /dev/null -D - -u "$id" 
 contient "praline : ressources immuables et privées" "$(jeu -o /dev/null -D - -u "$id" "$p/assets/index-abc.js" | tr -d '\r' | grep -i '^cache-control:')" "private, max-age=31536000, immutable"
 # En-tête explicite plutôt que -u : curl recopierait l'identifiant dans l'URL de redirection.
 contient "praline : barre finale redirigée" "$(jeu -o /dev/null -w '%{http_code} %{redirect_url}' -H "Authorization: Basic $(printf '%s' "$id" | base64)" "$p/")" "301 https://nclsmgr.com:$port/praline"
-# Prototype du nouveau moteur : même mot de passe, WebAssembly admis, tuiles sur leur conteneur.
+# Prototype du nouveau moteur : même mot de passe, workers blob: admis, tuiles sur leur conteneur.
 n="$u/praline/next"
 contient "prototype : page fermée sans mot de passe" "$(jeu -o /dev/null -w '%{http_code}' "$n")" "401"
 contient "prototype : tuiles fermées sans mot de passe" "$(jeu -o /dev/null -w '%{http_code}' "$n/tuiles/bellecour/tileset.json")" "401"
@@ -122,7 +122,8 @@ attendre "prototype : WebAssembly admis" "script-src 'self' 'wasm-unsafe-eval' h
 attendre "prototype : textures des tuiles lues par blob:" "connect-src 'self' blob: https://cloudflareinsights.com;" -u "$id" "$n"
 attendre "prototype : workers du décodeur KTX2" "worker-src 'self' blob:;" -u "$id" "$n"
 contient "prototype : ni eval ni script en ligne" "$(csp -u "$id" "$n/assets/index-abc.js")" "frame-ancestors 'none'" "'unsafe-eval'" "unsafe-inline" "nonce-essai"
-contient "praline : jeu sans WebAssembly" "$(csp -u "$id" "$p")" "script-src 'self' https://static.cloudflareinsights.com;" "wasm-unsafe-eval"
+contient "praline : WebAssembly admis (moteur physique), sans eval" "$(csp -u "$id" "$p")" "script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com;" "'unsafe-eval'"
+contient "praline : textures des .glb lues par blob:, sans workers blob:" "$(csp -u "$id" "$p")" "connect-src 'self' blob: https://cloudflareinsights.com;" "worker-src 'self' blob:"
 contient "prototype : non indexé" "$(jeu -o /dev/null -D - -u "$id" "$n" | tr -d '\r' | grep -i '^x-robots-tag:')" "noindex"
 contient "prototype : ressources immuables et privées" "$(jeu -o /dev/null -D - -u "$id" "$n/assets/index-abc.js" | tr -d '\r' | grep -i '^cache-control:')" "private, max-age=31536000, immutable"
 contient "prototype : tuiles, préfixe retiré, bon conteneur" "$(jeu -u "$id" "$n/tuiles/bellecour/tileset.json")" "praline-tuiles /bellecour/tileset.json"

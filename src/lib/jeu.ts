@@ -13,11 +13,14 @@ export const ANCIEN_CHEMIN_JEU = "/jeu/praline-05235164";
 /**
  * Le jeu est une page statique sans nonce : sa politique n'admet que ses propres fichiers
  * (scripts, feuille de style, modèle .glb), plus le script de mesure qu'injecte Cloudflare,
- * comme pour Frontfall. Aucun style en ligne : le jeu n'en utilise pas.
+ * comme pour Frontfall. Aucun style en ligne : le jeu n'en utilise pas. 'wasm-unsafe-eval'
+ * permet de compiler son moteur physique (Jolt, en WebAssembly) ; il n'autorise pas eval().
+ * connect-src blob: : les modèles .glb (personnages, voitures) portent leurs textures dans le
+ * fichier, que le chargeur lit par une URL blob:.
  */
 export const EN_TETES_JEU = {
   "Content-Security-Policy":
-    "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com; media-src 'self' blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests",
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob: https://cloudflareinsights.com; media-src 'self' blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests",
   "X-Robots-Tag": "noindex, nofollow, noarchive, nosnippet",
   "Referrer-Policy": "same-origin",
 } as const;
@@ -26,17 +29,15 @@ export const EN_TETES_JEU = {
 export const CHEMIN_JEU_NEXT = `${CHEMIN_JEU}/next`;
 
 /**
- * Même politique que le jeu, plus la compilation de WebAssembly (moteur physique Jolt) :
- * 'wasm-unsafe-eval' n'autorise pas eval() en JavaScript. Et les URL blob: : les tuiles 3D
- * portent leurs textures dans le fichier, que le chargeur lit par une URL blob:, et le
- * décodeur des textures KTX2 tourne dans des workers créés depuis une URL blob:.
+ * Même politique que le jeu, plus les workers créés depuis une URL blob: : le décodeur des
+ * textures KTX2 des tuiles 3D.
  */
 export const EN_TETES_JEU_NEXT = {
   ...EN_TETES_JEU,
-  "Content-Security-Policy": EN_TETES_JEU["Content-Security-Policy"]
-    .replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'")
-    .replace("connect-src 'self'", "connect-src 'self' blob:")
-    .replace("worker-src 'self'", "worker-src 'self' blob:"),
+  "Content-Security-Policy": EN_TETES_JEU["Content-Security-Policy"].replace(
+    "worker-src 'self'",
+    "worker-src 'self' blob:",
+  ),
 } as const;
 
 type EnTetes = Record<string, string>;

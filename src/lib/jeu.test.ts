@@ -21,16 +21,18 @@ describe("jeu Gran Theft Praline", () => {
     expect(csp).toContain("object-src 'none'");
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).not.toContain("unsafe-inline");
-    expect(csp).not.toContain("unsafe-eval");
+    // WebAssembly (moteur physique) seulement, jamais eval() en JavaScript.
+    expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval' ");
+    expect(csp).not.toContain("'unsafe-eval'");
   });
 
-  it("n'admet pour le prototype que WebAssembly et la lecture des blobs en plus", () => {
+  it("n'admet pour le prototype que les workers blob: en plus", () => {
     const csp = EN_TETES_JEU_NEXT["Content-Security-Policy"];
     expect(csp).toBe(
-      EN_TETES_JEU["Content-Security-Policy"]
-        .replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'")
-        .replace("connect-src 'self'", "connect-src 'self' blob:")
-        .replace("worker-src 'self'", "worker-src 'self' blob:"),
+      EN_TETES_JEU["Content-Security-Policy"].replace(
+        "worker-src 'self'",
+        "worker-src 'self' blob:",
+      ),
     );
     expect(csp).not.toMatch(/'unsafe-eval'|unsafe-inline/);
     expect(EN_TETES_JEU_NEXT["X-Robots-Tag"]).toBe(EN_TETES_JEU["X-Robots-Tag"]);
