@@ -26,15 +26,10 @@ describe("jeu Gran Theft Praline", () => {
     expect(csp).not.toContain("'unsafe-eval'");
   });
 
-  it("n'admet pour le prototype que les workers blob: en plus", () => {
-    const csp = EN_TETES_JEU_NEXT["Content-Security-Policy"];
-    expect(csp).toBe(
-      EN_TETES_JEU["Content-Security-Policy"].replace(
-        "worker-src 'self'",
-        "worker-src 'self' blob:",
-      ),
-    );
-    expect(csp).not.toMatch(/'unsafe-eval'|unsafe-inline/);
+  it("n'admet en plus que les workers blob: du décodeur KTX2, pour le jeu comme le prototype", () => {
+    const csp = EN_TETES_JEU["Content-Security-Policy"];
+    expect(csp).toContain("; worker-src 'self' blob:;");
+    expect(EN_TETES_JEU_NEXT["Content-Security-Policy"]).toBe(csp);
     expect(EN_TETES_JEU_NEXT["X-Robots-Tag"]).toBe(EN_TETES_JEU["X-Robots-Tag"]);
     expect(CHEMIN_JEU_NEXT).toBe("/praline/next");
   });

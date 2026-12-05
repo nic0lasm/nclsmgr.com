@@ -16,11 +16,12 @@ export const ANCIEN_CHEMIN_JEU = "/jeu/praline-05235164";
  * comme pour Frontfall. Aucun style en ligne : le jeu n'en utilise pas. 'wasm-unsafe-eval'
  * permet de compiler son moteur physique (Jolt, en WebAssembly) ; il n'autorise pas eval().
  * connect-src blob: : les modèles .glb (personnages, voitures) portent leurs textures dans le
- * fichier, que le chargeur lit par une URL blob:.
+ * fichier, que le chargeur lit par une URL blob:. worker-src blob: : le décodeur des textures
+ * KTX2 (îlots tirés de la photomaille) tourne dans des workers créés depuis une URL blob:.
  */
 export const EN_TETES_JEU = {
   "Content-Security-Policy":
-    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob: https://cloudflareinsights.com; media-src 'self' blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests",
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob: https://cloudflareinsights.com; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests",
   "X-Robots-Tag": "noindex, nofollow, noarchive, nosnippet",
   "Referrer-Policy": "same-origin",
 } as const;
@@ -28,17 +29,8 @@ export const EN_TETES_JEU = {
 /** Prototype du nouveau moteur (dossier web-next/ du dépôt), publié sous CHEMIN_JEU_NEXT. */
 export const CHEMIN_JEU_NEXT = `${CHEMIN_JEU}/next`;
 
-/**
- * Même politique que le jeu, plus les workers créés depuis une URL blob: : le décodeur des
- * textures KTX2 des tuiles 3D.
- */
-export const EN_TETES_JEU_NEXT = {
-  ...EN_TETES_JEU,
-  "Content-Security-Policy": EN_TETES_JEU["Content-Security-Policy"].replace(
-    "worker-src 'self'",
-    "worker-src 'self' blob:",
-  ),
-} as const;
+/** Même politique que le jeu (dont les workers blob: du décodeur KTX2 des tuiles 3D). */
+export const EN_TETES_JEU_NEXT = { ...EN_TETES_JEU } as const;
 
 type EnTetes = Record<string, string>;
 
