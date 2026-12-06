@@ -24,4 +24,12 @@ mkdir -p "$CIBLE"
 find "$CIBLE" -mindepth 1 -maxdepth 1 ! -name next -exec rm -rf {} +
 cp -R dist-site/. "$CIBLE/"
 rm -rf dist-site
+# Aucun modèle ni image ne doit être un pointeur LFS (fichier de quelques
+# octets « version https://git-lfs… ») : le site servirait le pointeur.
+POINTEURS="$(find "$CIBLE" -type f \( -name '*.glb' -o -name '*.ktx2' -o -name '*.png' -o -name '*.jpg' \) -size -2k -exec grep -l '^version https://git-lfs' {} + || true)"
+if [ -n "$POINTEURS" ]; then
+  echo "Pointeurs LFS importés (lancer git lfs pull dans $SOURCE) :" >&2
+  echo "$POINTEURS" >&2
+  exit 1
+fi
 echo "Jeu importé dans $CIBLE"
