@@ -54,6 +54,121 @@ test("le héros avance quand on tient la touche d'avancée", async ({ page }) =>
   expect(parcours.metres).toBeGreaterThan(3);
 });
 
+// Régression du 6 décembre 2026 : le jeu gelait au bout d'une minute. Le moteur physique libérait
+// les réglages partagés des corps qui tombent dès que le premier était relâché ; le suivant lisait
+// de la mémoire libérée et le moteur mourait, arrêtant la boucle du jeu. On joue ici une minute de
+// jeu (logique seule, sans rendu) en faisant tomber un passant chaque seconde : toutes les chutes
+// doivent passer par le moteur physique, sans erreur, et la mémoire doit garder de la marge.
+test("le jeu tient la durée : une minute de chutes sans erreur ni mémoire à bout", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  const erreurs: string[] = [];
+  page.on("console", (msg) => {
+    const texte = msg.text();
+    if (msg.type() === "error" && !/Failed to load resource/i.test(texte))
+      erreurs.push(texte.slice(0, 200));
+    if (msg.type() === "warning" && /^ragdoll/.test(texte)) erreurs.push(texte.slice(0, 200));
+  });
+  page.on("pageerror", (e) => erreurs.push(e.message));
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 60_000 });
+  const bilan = await page.evaluate(async () => {
+    type Pieton = {
+      x: number;
+      z: number;
+      rag: unknown;
+      fly: unknown;
+      dead: boolean;
+      removed?: boolean;
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      input: { down: Set<string> };
+      cam: { yaw: number };
+      player: { x: number; z: number };
+      peds: { list: Pieton[] };
+      bodies: { ready: boolean; broken?: boolean; jolt?: { sGetFreeMemory(): number } };
+      errors?: Map<string, number>;
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    const memoire = () =>
+      (performance as unknown as { memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number } })
+        .memory;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    // Le moteur physique se charge à part, quelques secondes après le début de la partie.
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const vus = new Set<unknown>();
+    const tombes = new Set<unknown>();
+    let lances = 0;
+    let picMemoire = 0;
+    jeu.input.down.add("KeyW");
+    for (let i = 0; i < 60 * 30; i++) {
+      if (i % 30 === 0) {
+        const p = jeu.player;
+        let cible: Pieton | null = null;
+        let d0 = Infinity;
+        for (const q of jeu.peds.list) {
+          if (q.rag || q.fly || q.dead || q.removed) continue;
+          const d = Math.hypot(q.x - p.x, q.z - p.z);
+          if (d < d0) {
+            d0 = d;
+            cible = q;
+          }
+        }
+        if (cible) {
+          const a = (i / 30) * 2.4;
+          cible.fly = { vx: Math.cos(a) * 6, vz: Math.sin(a) * 6, vy: 2, spin: 3 };
+          if (i % 90 === 0) cible.dead = true;
+          lances++;
+        }
+      }
+      jeu.cam.yaw += 0.003;
+      jeu.update(1 / 30);
+      for (const q of jeu.peds.list) {
+        if (!q.rag) continue;
+        tombes.add(q.rag);
+        if ((q.rag as { physical?: boolean }).physical) vus.add(q.rag);
+      }
+      if (i % 60 === 0) {
+        picMemoire = Math.max(picMemoire, memoire()?.usedJSHeapSize ?? 0);
+        await pause();
+      }
+    }
+    jeu.input.down.delete("KeyW");
+    return {
+      pret: jeu.bodies.ready,
+      casse: !!jeu.bodies.broken,
+      lances,
+      tombes: tombes.size,
+      physiques: vus.size,
+      libreMo: jeu.bodies.jolt ? jeu.bodies.jolt.sGetFreeMemory() / 1e6 : 0,
+      erreursBoucle: jeu.errors ? [...jeu.errors.keys()] : [],
+      picMemoire,
+      limiteMemoire: memoire()?.jsHeapSizeLimit ?? 0,
+    };
+  });
+  expect(bilan.casse).toBe(false);
+  expect(bilan.pret).toBe(true);
+  expect(bilan.erreursBoucle).toEqual([]);
+  expect(erreurs).toEqual([]);
+  // Chaque chute est passée par le moteur physique (avant le correctif : 4 sur 29, les autres
+  // retombaient sur les corps simples).
+  expect(bilan.tombes).toBeGreaterThan(40);
+  expect(bilan.physiques).toBe(bilan.tombes);
+  // Le tas du moteur (128 Mo fixes) ne se remplit pas.
+  expect(bilan.libreMo).toBeGreaterThan(64);
+  // La mémoire du script garde un quart de marge sous la limite du navigateur.
+  if (bilan.limiteMemoire) expect(bilan.picMemoire).toBeLessThan(bilan.limiteMemoire * 0.75);
+});
+
 test("le jeu n'apparaît ni dans le plan du site ni dans robots.txt", async ({ request }) => {
   for (const chemin of ["/sitemap.xml", "/robots.txt"]) {
     const texte = await (await request.get(chemin)).text();
