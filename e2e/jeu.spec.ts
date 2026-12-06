@@ -24,6 +24,36 @@ test("le jeu se charge sous une CSP stricte, sans être indexable", async ({ pag
   expect(violations).toEqual([]);
 });
 
+// Régression du 6 décembre 2026 : le héros courait sur place sans jamais quitter son point de
+// départ. On lance une partie, on tient la touche d'avancée et on fait tourner la logique du jeu
+// image par image, sans rendu (le rendu logiciel de la CI est trop lent pour en dépendre).
+test("le héros avance quand on tient la touche d'avancée", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 60_000 });
+  const parcours = await page.evaluate(() => {
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      state: string;
+      input: { down: Set<string> };
+      player: { x: number; z: number };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const { x, z } = jeu.player;
+    jeu.input.down.add("KeyW");
+    for (let i = 0; i < 60; i++) jeu.update(1 / 30);
+    jeu.input.down.delete("KeyW");
+    return { etat: jeu.state, metres: Math.hypot(jeu.player.x - x, jeu.player.z - z) };
+  });
+  expect(parcours.etat).toBe("play");
+  // Deux secondes de marche : plusieurs mètres parcourus.
+  expect(parcours.metres).toBeGreaterThan(3);
+});
+
 test("le jeu n'apparaît ni dans le plan du site ni dans robots.txt", async ({ request }) => {
   for (const chemin of ["/sitemap.xml", "/robots.txt"]) {
     const texte = await (await request.get(chemin)).text();
