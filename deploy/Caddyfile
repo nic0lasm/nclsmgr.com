@@ -168,6 +168,14 @@ nclsmgr.com {
 		uri strip_prefix /praline/next/tuiles
 		reverse_proxy praline-tuiles:8080
 	}
+	# Immeubles photographiés du jeu (photomaillage et photos de rue de la Métropole, quelques
+	# centaines de Mo) : servis par leur propre conteneur (deploy/photos/), hors de l'image du site.
+	@pralinePhotos path /praline/photos/*
+	header @pralinePhotos >Cache-Control "private, max-age=31536000, immutable"
+	handle @pralinePhotos {
+		uri strip_prefix /praline/photos
+		reverse_proxy praline-photos:8080
+	}
 
 	# Préproduction du jeu (branche next), même politique, sur son propre conteneur.
 	redir /frontfall-next /frontfall-next/ permanent
