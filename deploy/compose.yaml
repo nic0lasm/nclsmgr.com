@@ -132,6 +132,20 @@ services:
     security_opt: [no-new-privileges:true]
     networks: [interne]
 
+  # Immeubles photographiés de Gran Theft Praline (/praline/photos/), quelques centaines de Mo
+  # de modèles dans leur propre image (deploy/photos/, workflow « Photos de Praline »).
+  praline-photos:
+    image: ghcr.io/nic0lasm/nclsmgr.com/praline-tuiles:photos-presquile-2
+    restart: unless-stopped
+    logging: *journal
+    read_only: true
+    tmpfs:
+      - /data
+      - /config
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [interne]
+
   caddy:
     image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     restart: unless-stopped

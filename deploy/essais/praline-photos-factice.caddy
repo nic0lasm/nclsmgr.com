@@ -1,0 +1,4 @@
+# Remplace le conteneur des immeubles photographiés du jeu pour l'essai des en-têtes : renvoie le chemin reçu.
+:8080 {
+	respond "praline-photos {path}"
+}

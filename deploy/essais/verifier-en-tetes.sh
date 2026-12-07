@@ -112,6 +112,10 @@ contient "praline : politique sans nonce" "$(csp -u "$id" "$p")" "frame-ancestor
 contient "praline : non indexée" "$(jeu -o /dev/null -D - -u "$id" "$p" | tr -d '\r' | grep -i '^x-robots-tag:')" "noindex"
 contient "praline : ressources non indexées" "$(jeu -o /dev/null -D - -u "$id" "$p/assets/index-abc.js" | tr -d '\r' | grep -i '^x-robots-tag:')" "noindex"
 contient "praline : ressources immuables et privées" "$(jeu -o /dev/null -D - -u "$id" "$p/assets/index-abc.js" | tr -d '\r' | grep -i '^cache-control:')" "private, max-age=31536000, immutable"
+# Immeubles photographiés du jeu : même mot de passe, servis par leur conteneur, préfixe retiré.
+contient "praline : photos fermées sans mot de passe" "$(jeu -o /dev/null -w '%{http_code}' "$p/photos/presquile-2/ilot-001.glb")" "401"
+contient "praline : photos, préfixe retiré, bon conteneur" "$(jeu -u "$id" "$p/photos/presquile-2/ilot-001.glb")" "praline-photos /presquile-2/ilot-001.glb"
+contient "praline : photos immuables et privées" "$(jeu -o /dev/null -D - -u "$id" "$p/photos/presquile-2/ilot-001.glb" | tr -d '\r' | grep -i '^cache-control:')" "private, max-age=31536000, immutable"
 # En-tête explicite plutôt que -u : curl recopierait l'identifiant dans l'URL de redirection.
 contient "praline : barre finale redirigée" "$(jeu -o /dev/null -w '%{http_code} %{redirect_url}' -H "Authorization: Basic $(printf '%s' "$id" | base64)" "$p/")" "301 https://nclsmgr.com:$port/praline"
 # Prototype du nouveau moteur : même mot de passe, workers blob: admis, tuiles sur leur conteneur.
