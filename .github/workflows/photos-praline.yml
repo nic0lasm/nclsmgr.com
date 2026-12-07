@@ -1,0 +1,95 @@
+name: Photos de Praline
+
+# Image des immeubles photographiés du jeu (/praline/photos/) : les modèles des îlots de la
+# Presqu'île cuits par tools/landmarks et tools/facades du dépôt Gran-Theft-Praline, rangés dans
+# Git LFS de ce dépôt-là (assets/geo/processed/photos/<version>/). Plusieurs centaines de Mo : ils
+# ne passent ni par le Git de ce site ni par son image. deploy/photos/version.env fixe la version
+# et le commit du jeu.
+on:
+  push:
+    branches: [main]
+    paths:
+      - deploy/photos/**
+      - .github/workflows/photos-praline.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: photos-praline
+  cancel-in-progress: false
+
+# Même paquet que les tuiles (déjà public : le serveur tire sans identifiants), étiquettes photos-*.
+env:
+  IMAGE: ghcr.io/${{ github.repository }}/praline-tuiles
+
+jobs:
+  photos:
+    name: Construire et publier les photos
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lire la version
+        id: version
+        run: grep -E '^(VERSION|COMMIT)=' deploy/photos/version.env >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Une version publiée ne change plus.
+      - name: Version déjà publiée ?
+        id: existe
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:photos-$VERSION" > /dev/null 2>&1; then
+            echo "oui=true" >> "$GITHUB_OUTPUT"
+            echo "$IMAGE:photos-$VERSION existe déjà."
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.existe.outputs.oui != 'true'
+        with:
+          repository: nic0lasm/Gran-Theft-Praline
+          ref: ${{ steps.version.outputs.COMMIT }}
+          path: gtp
+          persist-credentials: false
+          sparse-checkout: assets/geo/processed/photos/${{ steps.version.outputs.VERSION }}
+          lfs: false
+      - name: Tirer les modèles de Git LFS
+        if: steps.existe.outputs.oui != 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        working-directory: gtp
+        run: |
+          git lfs pull --include="assets/geo/processed/photos/$VERSION/*"
+          mkdir -p ../deploy/photos/contenu
+          mv "assets/geo/processed/photos/$VERSION" "../deploy/photos/contenu/$VERSION"
+          # Pointeurs LFS non résolus : l'image ne doit servir que de vrais modèles.
+          if grep -rl "git-lfs.github.com/spec" "../deploy/photos/contenu/$VERSION"; then exit 1; fi
+          du -sh ../deploy/photos/contenu
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.existe.outputs.oui != 'true'
+      # Aucune commande RUN : les deux architectures se construisent sans émulation.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        if: steps.existe.outputs.oui != 'true'
+        with:
+          context: deploy/photos
+          platforms: linux/amd64,linux/arm64
+          provenance: false
+          push: true
+          tags: ${{ env.IMAGE }}:photos-${{ steps.version.outputs.VERSION }}
+      # Le serveur tire les images sans identifiants : la version doit être publique.
+      - name: Image lisible sans identifiants
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          docker logout ghcr.io
+          docker buildx imagetools inspect "$IMAGE:photos-$VERSION"
