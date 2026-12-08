@@ -56,7 +56,8 @@ test("le héros avance quand on tient la touche d'avancée", async ({ page }) =>
 
 // Depuis le 8 décembre 2026, les voitures proches du joueur roulent dans le moteur physique, sur
 // quatre roues. On monte dans une berline posée sur une rue droite et on accélère trois secondes :
-// elle doit rouler sur ses roues, rester droite et avoir pris de la vitesse.
+// elle doit rouler sur ses roues, rester droite et avoir pris de la vitesse. Puis un scooter lancé
+// dans un mur doit faire passer son pilote par-dessus le guidon.
 test("la voiture roule sur ses quatre roues quand on accélère", async ({ page }) => {
   test.setTimeout(180_000);
   await page.goto(CHEMIN_JEU);
@@ -77,7 +78,14 @@ test("la voiture roule sur ses quatre roues quand on accélère", async ({ page 
       addVehicle(v: Voiture): void;
       input: { down: Set<string> };
       vehicles: Voiture[];
-      player: { x: number; z: number; vehicle: unknown; enterVehicle(v: Voiture): void };
+      player: {
+        x: number;
+        z: number;
+        vehicle: unknown;
+        rag: unknown;
+        enterVehicle(v: Voiture): void;
+        exitVehicle(force: boolean): void;
+      };
       bodies: { ready: boolean; broken?: boolean };
     };
     const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
@@ -105,19 +113,36 @@ test("la voiture roule sur ses quatre roues quand on accélère", async ({ page 
     jeu.input.down.add("KeyW");
     for (let i = 0; i < 90; i++) jeu.update(1 / 30);
     jeu.input.down.delete("KeyW");
-    return {
+    const voiture = {
       surRoues: !!v.dyn,
       auVolant: jeu.player.vehicle === v,
       metres: Math.hypot(v.x - x, v.z - z),
       kmh: v.speed * 3.6,
       debout: v.upY ?? 0,
     };
+    // Plein gaz en scooter dans le mur au bout de la même rue : le pilote passe par-dessus le guidon.
+    jeu.player.exitVehicle(true);
+    const s = new Modele("scooter", 14.5, 0, 0);
+    jeu.addVehicle(s);
+    jeu.player.x = 13;
+    jeu.player.z = 0;
+    jeu.player.enterVehicle(s);
+    jeu.input.down.add("KeyW");
+    let ejecte = false;
+    for (let i = 0; i < 360 && !ejecte; i++) {
+      jeu.update(1 / 30);
+      ejecte = !jeu.player.vehicle;
+    }
+    jeu.input.down.delete("KeyW");
+    return { ...voiture, ejecte, auSol: !!jeu.player.rag };
   });
   expect(essai.surRoues).toBe(true);
   expect(essai.auVolant).toBe(true);
   expect(essai.metres).toBeGreaterThan(15);
   expect(essai.kmh).toBeGreaterThan(40);
   expect(essai.debout).toBeGreaterThan(0.9);
+  expect(essai.ejecte).toBe(true);
+  expect(essai.auSol).toBe(true);
 });
 
 // Régression du 6 décembre 2026 : le jeu gelait au bout d'une minute. Le moteur physique libérait
