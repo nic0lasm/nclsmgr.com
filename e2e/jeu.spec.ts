@@ -28,9 +28,9 @@ test("le jeu se charge sous une CSP stricte, sans être indexable", async ({ pag
 // départ. On lance une partie, on tient la touche d'avancée et on fait tourner la logique du jeu
 // image par image, sans rendu (le rendu logiciel de la CI est trop lent pour en dépendre).
 test("le héros avance quand on tient la touche d'avancée", async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   await page.goto(CHEMIN_JEU);
-  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
   const parcours = await page.evaluate(() => {
     type Jeu = {
       renderer: { setAnimationLoop(f: null): void };
@@ -61,7 +61,7 @@ test("le héros avance quand on tient la touche d'avancée", async ({ page }) =>
 test("la voiture roule sur ses quatre roues quand on accélère", async ({ page }) => {
   test.setTimeout(180_000);
   await page.goto(CHEMIN_JEU);
-  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
   const essai = await page.evaluate(async () => {
     type Voiture = {
       x: number;
@@ -163,7 +163,8 @@ test("le jeu tient la durée : une minute de chutes sans erreur ni mémoire à b
   });
   page.on("pageerror", (e) => erreurs.push(e.message));
   await page.goto(CHEMIN_JEU);
-  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 60_000 });
+  // Sur les machines d’intégration, deux parties qui chargent en même temps peuvent dépasser la minute.
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
   const bilan = await page.evaluate(async () => {
     type Pieton = {
       x: number;
