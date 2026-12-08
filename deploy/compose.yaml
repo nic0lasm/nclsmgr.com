@@ -135,7 +135,7 @@ services:
   # Immeubles photographiés de Gran Theft Praline (/praline/photos/), quelques centaines de Mo
   # de modèles dans leur propre image (deploy/photos/, workflow « Photos de Praline »).
   praline-photos:
-    image: ghcr.io/nic0lasm/nclsmgr.com/praline-tuiles:photos-lyon-12
+    image: ghcr.io/nic0lasm/nclsmgr.com/praline-tuiles:photos-lyon-13
     restart: unless-stopped
     logging: *journal
     read_only: true
