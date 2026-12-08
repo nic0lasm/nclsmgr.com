@@ -54,6 +54,72 @@ test("le héros avance quand on tient la touche d'avancée", async ({ page }) =>
   expect(parcours.metres).toBeGreaterThan(3);
 });
 
+// Depuis le 8 décembre 2026, les voitures proches du joueur roulent dans le moteur physique, sur
+// quatre roues. On monte dans une berline posée sur une rue droite et on accélère trois secondes :
+// elle doit rouler sur ses roues, rester droite et avoir pris de la vitesse.
+test("la voiture roule sur ses quatre roues quand on accélère", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 60_000 });
+  const essai = await page.evaluate(async () => {
+    type Voiture = {
+      x: number;
+      z: number;
+      speed: number;
+      dyn: unknown;
+      upY?: number;
+      isBoat?: boolean;
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      input: { down: Set<string> };
+      vehicles: Voiture[];
+      player: { x: number; z: number; vehicle: unknown; enterVehicle(v: Voiture): void };
+      bodies: { ready: boolean; broken?: boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    // Une rue droite et dégagée sur 250 m vers le nord (x = 14,5).
+    const v = new Modele("berline", 14.5, -377.5, 0);
+    jeu.addVehicle(v);
+    jeu.player.x = 12;
+    jeu.player.z = -377.5;
+    jeu.player.enterVehicle(v);
+    for (let i = 0; i < 20; i++) jeu.update(1 / 30);
+    const { x, z } = v;
+    jeu.input.down.add("KeyW");
+    for (let i = 0; i < 90; i++) jeu.update(1 / 30);
+    jeu.input.down.delete("KeyW");
+    return {
+      surRoues: !!v.dyn,
+      auVolant: jeu.player.vehicle === v,
+      metres: Math.hypot(v.x - x, v.z - z),
+      kmh: v.speed * 3.6,
+      debout: v.upY ?? 0,
+    };
+  });
+  expect(essai.surRoues).toBe(true);
+  expect(essai.auVolant).toBe(true);
+  expect(essai.metres).toBeGreaterThan(15);
+  expect(essai.kmh).toBeGreaterThan(40);
+  expect(essai.debout).toBeGreaterThan(0.9);
+});
+
 // Régression du 6 décembre 2026 : le jeu gelait au bout d'une minute. Le moteur physique libérait
 // les réglages partagés des corps qui tombent dès que le premier était relâché ; le suivant lisait
 // de la mémoire libérée et le moteur mourait, arrêtant la boucle du jeu. On joue ici une minute de
