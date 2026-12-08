@@ -56,8 +56,9 @@ test("le héros avance quand on tient la touche d'avancée", async ({ page }) =>
 
 // Depuis le 8 décembre 2026, les voitures proches du joueur roulent dans le moteur physique, sur
 // quatre roues. On monte dans une berline posée sur une rue droite et on accélère trois secondes :
-// elle doit rouler sur ses roues, rester droite et avoir pris de la vitesse. Puis un scooter lancé
-// dans un mur doit faire passer son pilote par-dessus le guidon.
+// elle doit rouler sur ses roues, rester droite et avoir pris de la vitesse. Ensuite le héros vole
+// une voiture à son conducteur (marche jusqu'à la portière, l'arrache, s'assoit). Puis un scooter
+// lancé dans un mur doit faire passer son pilote par-dessus le guidon.
 test("la voiture roule sur ses quatre roues quand on accélère", async ({ page }) => {
   test.setTimeout(180_000);
   await page.goto(CHEMIN_JEU);
@@ -70,7 +71,9 @@ test("la voiture roule sur ses quatre roues quand on accélère", async ({ page 
       dyn: unknown;
       upY?: number;
       isBoat?: boolean;
+      driver?: unknown;
     };
+    type Passant = { x: number; z: number; inVehicle: unknown };
     type Jeu = {
       renderer: { setAnimationLoop(f: null): void };
       newGame(charger: boolean): void;
@@ -78,12 +81,14 @@ test("la voiture roule sur ses quatre roues quand on accélère", async ({ page 
       addVehicle(v: Voiture): void;
       input: { down: Set<string> };
       vehicles: Voiture[];
+      peds: { list: Passant[] };
       player: {
         x: number;
         z: number;
         vehicle: unknown;
         rag: unknown;
         enterVehicle(v: Voiture): void;
+        boardVehicle(v: Voiture): void;
         exitVehicle(force: boolean): void;
       };
       bodies: { ready: boolean; broken?: boolean };
@@ -120,6 +125,23 @@ test("la voiture roule sur ses quatre roues quand on accélère", async ({ page 
       kmh: v.speed * 3.6,
       debout: v.upY ?? 0,
     };
+    // Vol à la portière : le conducteur est arraché de son siège, le héros prend le volant.
+    jeu.player.exitVehicle(true);
+    const c = new Modele("berline", 14.5, -300, 0);
+    jeu.addVehicle(c);
+    const Humain = jeu.peds.list[0]!.constructor as new (j: Jeu, x: number, z: number) => Passant;
+    const d = new Humain(jeu, 14.5, -300);
+    jeu.peds.list.push(d);
+    d.inVehicle = c;
+    c.driver = d;
+    jeu.player.x = 17;
+    jeu.player.z = -300.5;
+    jeu.player.boardVehicle(c);
+    for (let i = 0; i < 150 && jeu.player.vehicle !== c; i++) jeu.update(1 / 30);
+    const vol = {
+      voleAuVolant: jeu.player.vehicle === c,
+      conducteurDehors: !d.inVehicle && Math.hypot(d.x - c.x, d.z - c.z) > 1.2,
+    };
     // Plein gaz en scooter dans le mur au bout de la même rue : le pilote passe par-dessus le guidon.
     jeu.player.exitVehicle(true);
     const s = new Modele("scooter", 14.5, 0, 0);
@@ -134,13 +156,15 @@ test("la voiture roule sur ses quatre roues quand on accélère", async ({ page 
       ejecte = !jeu.player.vehicle;
     }
     jeu.input.down.delete("KeyW");
-    return { ...voiture, ejecte, auSol: !!jeu.player.rag };
+    return { ...voiture, ...vol, ejecte, auSol: !!jeu.player.rag };
   });
   expect(essai.surRoues).toBe(true);
   expect(essai.auVolant).toBe(true);
   expect(essai.metres).toBeGreaterThan(15);
   expect(essai.kmh).toBeGreaterThan(40);
   expect(essai.debout).toBeGreaterThan(0.9);
+  expect(essai.voleAuVolant).toBe(true);
+  expect(essai.conducteurDehors).toBe(true);
   expect(essai.ejecte).toBe(true);
   expect(essai.auSol).toBe(true);
 });
