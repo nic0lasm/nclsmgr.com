@@ -199,6 +199,9 @@ test("le jeu tient la durée : une minute de chutes sans erreur ni mémoire à b
     }
     const vus = new Set<unknown>();
     const tombes = new Set<unknown>();
+    // Une chute commencée pendant l'attente du moteur (un passant renversé par la circulation) est
+    // restée aux corps simples : elle n'est pas comptée.
+    const avant = new Set<unknown>(jeu.peds.list.map((q) => q.rag).filter(Boolean));
     let lances = 0;
     let picMemoire = 0;
     jeu.input.down.add("KeyW");
@@ -225,7 +228,7 @@ test("le jeu tient la durée : une minute de chutes sans erreur ni mémoire à b
       jeu.cam.yaw += 0.003;
       jeu.update(1 / 30);
       for (const q of jeu.peds.list) {
-        if (!q.rag) continue;
+        if (!q.rag || avant.has(q.rag)) continue;
         tombes.add(q.rag);
         if ((q.rag as { physical?: boolean }).physical) vus.add(q.rag);
       }
