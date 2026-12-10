@@ -15,6 +15,16 @@ if [ "${#TAG}" -ne 12 ]; then
   exit 2
 fi
 
+# Images des tuiles et des photos de Praline (une par version, plus d'un gigaoctet chacune) :
+# seules celles d'un conteneur restent, Docker refuse de supprimer les autres en service.
+# Avant tout le reste : un disque plein empêcherait même d'écrire la configuration.
+liberer_praline() {
+  docker image ls ghcr.io/nic0lasm/nclsmgr.com/praline-tuiles --format '{{.Repository}}:{{.Tag}}' \
+    | xargs -r docker image rm > /dev/null 2>&1 || true
+}
+liberer_praline
+docker image prune -f > /dev/null
+
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -53,5 +63,6 @@ fi
 docker image ls ghcr.io/nic0lasm/nclsmgr.com --format '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}' \
   | sort -r | tail -n +11 | cut -f2 \
   | xargs -r docker image rm > /dev/null 2>&1 || true
+liberer_praline
 docker image prune -f > /dev/null
 echo "Déployé : $TAG"
