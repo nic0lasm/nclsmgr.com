@@ -9,7 +9,9 @@ ssh -t debian@<serveur> "set -e; d=\$(mktemp -d); curl -fsSL https://codeload.gi
 
 Le déploiement courant ne passe pas par ces scripts : GitHub Actions publie l'image puis appelle
 `deployer.sh` par une clé SSH à commande forcée. Après chaque déploiement, le serveur ne garde que
-les 10 images du site les plus récentes, de quoi revenir en arrière sans téléchargement.
+les 10 images du site les plus récentes, de quoi revenir en arrière sans téléchargement, et
+seulement les images des tuiles et des photos de Praline en service (plus d'un gigaoctet par
+version des photos).
 
 **Mise à jour du déployeur.** Après une fusion qui modifie `deployer.sh`, réinstaller ce seul
 fichier ; aucun autre réglage du serveur n'est touché :
