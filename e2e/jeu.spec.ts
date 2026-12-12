@@ -3,6 +3,9 @@ import { ANCIEN_CHEMIN_JEU, CHEMIN_JEU } from "../src/lib/jeu";
 
 // Page non référencée du jeu Gran Theft Praline : servie telle quelle depuis public/praline/.
 test("le jeu se charge sous une CSP stricte, sans être indexable", async ({ page }) => {
+  // (le décor a grandi : Vieux Lyon, pentes et plateau ; avec le rendu logiciel de la CI le
+  // chargement frôlait les 30 s par défaut, comme pour les autres tests du jeu ci-dessous)
+  test.setTimeout(120_000);
   const violations: string[] = [];
   page.on("console", (msg) => {
     if (msg.type() === "error" && /Content Security Policy/i.test(msg.text())) {
@@ -20,7 +23,7 @@ test("le jeu se charge sous une CSP stricte, sans être indexable", async ({ pag
   await expect(page).toHaveTitle("Gran Theft Praline");
 
   // Le chargement du décor (GLB) se termine par l'écran titre.
-  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 90_000 });
   expect(violations).toEqual([]);
 });
 
