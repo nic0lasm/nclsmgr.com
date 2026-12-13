@@ -57,6 +57,93 @@ test("le héros avance quand on tient la touche d'avancée", async ({ page }) =>
   expect(parcours.metres).toBeGreaterThan(3);
 });
 
+// Régression du 12 décembre 2026 : mort, le héros revenait à l'hôpital, mais sa porte donnait
+// dans une cour fermée (la ville avait bougé depuis) et il fallait recharger le jeu. Aucun des
+// endroits où le jeu pose le héros (départ, hôpital, commissariat, chaque porte, traboules,
+// métro, fleuve, missions) ne doit être coupé des rues ; mort puis arrêté, il doit ressortir sur
+// un trottoir relié aux rues ; et la garde du jeu doit le sortir d'une cour où il serait enfermé.
+test("le héros n'est jamais posé dans une cour fermée", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Point = { what: string; x: number; z: number; ok: boolean };
+    type Grille = {
+      reach: Uint8Array;
+      cells: Uint8Array;
+      w: number;
+      ix(x: number): number;
+      iz(z: number): number;
+      cx(i: number): number;
+      cz(i: number): number;
+      reachable(x: number, z: number): boolean;
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      wasted(): void;
+      busted(): void;
+      hud: { fade(d: number, f?: () => void): void };
+      police: { setWanted(n: number): void };
+      player: { x: number; z: number; y: number; health: number };
+      safeGround: { audit(): Point[]; hopOut(x: number, z: number): boolean };
+      world: { grid: Grille };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    for (let i = 0; i < 30; i++) jeu.update(1 / 30);
+    const coupes = jeu.safeGround
+      .audit()
+      .filter((p) => !p.ok)
+      .map((p) => p.what);
+    // Les fondus et les 3,5 s avant de réapparaître : tout de suite.
+    jeu.hud.fade = (_d, f) => f?.();
+    const attente = window.setTimeout;
+    const aussitot = (f: () => void) => {
+      (window as unknown as { setTimeout: unknown }).setTimeout = (g: () => void, ms: number) =>
+        ms >= 1000 ? (g(), 0) : attente(g, ms);
+      try {
+        f();
+      } finally {
+        window.setTimeout = attente;
+      }
+    };
+    const g = jeu.world.grid;
+    const pl = jeu.player;
+    jeu.player.health = 0;
+    aussitot(() => jeu.wasted());
+    for (let i = 0; i < 10; i++) jeu.update(1 / 30);
+    const hopital = g.reachable(pl.x, pl.z);
+    jeu.police.setWanted(2);
+    aussitot(() => jeu.busted());
+    for (let i = 0; i < 10; i++) jeu.update(1 / 30);
+    const commissariat = g.reachable(pl.x, pl.z);
+    jeu.police.setWanted(0);
+    // Une case libre coupée des rues (une cour fermée), et trois secondes à y attendre.
+    let cour = -1;
+    for (let i = 0; i < g.cells.length && cour < 0; i += 13) {
+      if (g.cells[i] !== 0 || g.reach[i] || g.cells[i + 1] !== 0 || g.cells[i - 1] !== 0) continue;
+      // (pas derrière un simple muret qu'il enjamberait : là, il ressort seul)
+      if (!jeu.safeGround.hopOut(g.cx(i % g.w), g.cz(Math.floor(i / g.w)))) cour = i;
+    }
+    let sorti = true;
+    if (cour >= 0) {
+      pl.x = g.cx(cour % g.w);
+      pl.z = g.cz(Math.floor(cour / g.w));
+      pl.y = 0;
+      for (let i = 0; i < 90; i++) jeu.update(1 / 30);
+      sorti = g.reachable(pl.x, pl.z);
+    }
+    return { coupes, hopital, commissariat, cour: cour >= 0, sorti };
+  });
+  expect(essai.coupes).toEqual([]);
+  expect(essai.hopital).toBe(true);
+  expect(essai.commissariat).toBe(true);
+  expect(essai.sorti).toBe(true);
+});
+
 // Depuis le 8 décembre 2026, les voitures proches du joueur roulent dans le moteur physique, sur
 // quatre roues. On monte dans une berline posée sur une rue droite et on accélère trois secondes :
 // elle doit rouler sur ses roues, rester droite et avoir pris de la vitesse. Ensuite le héros vole
