@@ -61,7 +61,7 @@ test("le héros avance quand on tient la touche d'avancée", async ({ page }) =>
 // dans une cour fermée (la ville avait bougé depuis) et il fallait recharger le jeu. Aucun des
 // endroits où le jeu pose le héros (départ, hôpital, commissariat, chaque porte, traboules,
 // métro, fleuve, missions) ne doit être coupé des rues ; mort puis arrêté, il doit ressortir sur
-// un trottoir relié aux rues ; et la garde du jeu doit le sortir d'une cour où il serait enfermé.
+// un trottoir relié aux rues (relâché après la garde à vue, ou à la sortie du tribunal) ; et la garde du jeu doit le sortir d'une cour où il serait enfermé.
 test("le héros n'est jamais posé dans une cour fermée", async ({ page }) => {
   test.setTimeout(180_000);
   await page.goto(CHEMIN_JEU);
@@ -89,6 +89,12 @@ test("le héros n'est jamais posé dans une cour fermée", async ({ page }) => {
       player: { x: number; z: number; y: number; health: number };
       safeGround: { audit(): Point[]; hopOut(x: number, z: number): boolean };
       world: { grid: Grille };
+      // Depuis le 15 décembre 2026, l'arrestation mène à une garde à vue jouée au commissariat.
+      custody?: {
+        C: { ph: string; adj: number } | null;
+        conclude(): void;
+        court(): void;
+      };
     };
     const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
     jeu.renderer.setAnimationLoop(null);
@@ -119,7 +125,30 @@ test("le héros n'est jamais posé dans une cour fermée", async ({ page }) => {
     jeu.police.setWanted(2);
     aussitot(() => jeu.busted());
     for (let i = 0; i < 10; i++) jeu.update(1 / 30);
-    const commissariat = g.reachable(pl.x, pl.z);
+    let commissariat = true;
+    const gav = jeu.custody;
+    if (gav?.C) {
+      // Relâché à l'issue de la garde à vue : devant la porte du commissariat.
+      gav.C.ph = "hearing";
+      gav.C.adj = -200;
+      aussitot(() => gav.conclude());
+      for (let i = 0; i < 10; i++) jeu.update(1 / 30);
+      commissariat = !gav.C && g.reachable(pl.x, pl.z);
+      // Déféré et jugé : à la sortie du tribunal.
+      jeu.police.setWanted(3);
+      aussitot(() => jeu.busted());
+      for (let i = 0; i < 10; i++) jeu.update(1 / 30);
+      const C = gav.C;
+      if (C) {
+        C.ph = "hearing";
+        C.adj = 200;
+        aussitot(() => gav.conclude());
+        for (let i = 0; i < 10; i++) jeu.update(1 / 30);
+      }
+      if (gav.C) aussitot(() => gav.court());
+      for (let i = 0; i < 10; i++) jeu.update(1 / 30);
+      commissariat = commissariat && !gav.C && g.reachable(pl.x, pl.z);
+    } else commissariat = g.reachable(pl.x, pl.z);
     jeu.police.setWanted(0);
     // Une case libre coupée des rues (une cour fermée), et trois secondes à y attendre.
     let cour = -1;
