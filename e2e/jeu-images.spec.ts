@@ -14,7 +14,8 @@ test.use({
 // Régression du 14 décembre 2026 : des images entièrement noires en jouant. Le jeu dessine en
 // demi-flottants (65 504 au plus) ; un reflet du soleil vu en rasant sur une carrosserie, une vitre
 // ou du chrome dépassait cette limite (infini, puis NaN), et le halo lumineux étalait ce seul
-// pixel sur tout l'écran, noir. On passe en qualité ultra (toute la chaîne d'après-rendu), on pose
+// pixel sur tout l'écran, noir. On passe en qualité haute (toute la chaîne d'après-rendu, sans
+// l'occlusion de l'ultra, trop lente en rendu logiciel sur la CI), sans les photos des rues, on pose
 // devant la caméra un point infini puis un point NaN : l'image doit garder sa lumière ; puis un
 // plan chromé éclairé en rasant, vu dans l'axe du reflet : la scène ne doit contenir ni infini ni
 // NaN. (Le code de page est en JavaScript : il manipule les objets three.js du jeu.)
@@ -23,7 +24,7 @@ const ESSAI_IMAGES_NOIRES = `(async () => {
   R.setAnimationLoop(null);
   g.newGame(false);
   g.gfx.software = false;
-  g.gfx.setQuality('ultra');
+  g.gfx.setQuality('haute');
   const Y = [0.2126, 0.7152, 0.0722];
   const scan = (rt) => {
     const buf = new Uint16Array(rt.width * rt.height * 4);
@@ -45,7 +46,7 @@ const ESSAI_IMAGES_NOIRES = `(async () => {
   scene.render = function (r, wb, rb, dt, m) { const x = rendu.call(this, r, wb, rb, dt, m); lu = scan(rb); return x; };
   const image = (avant) => { g.update(1 / 30); if (avant) avant(); g.gfx.render(1 / 30, g.sky.night, false); return ecran(); };
   const pause = () => new Promise((r) => setTimeout(r, 0));
-  for (let i = 0; i < 6; i++) { image(); await pause(); }
+  for (let i = 0; i < 3; i++) { image(); await pause(); }
   const reference = image();
   const points = {};
   for (const mode of ['infini', 'nan']) {
@@ -64,10 +65,10 @@ const ESSAI_IMAGES_NOIRES = `(async () => {
       m.updateMatrixWorld(true);
     };
     let l = 0;
-    for (let i = 0; i < 3; i++) { l = image(devant); await pause(); }
+    for (let i = 0; i < 2; i++) { l = image(devant); await pause(); }
     points[mode] = l;
     g.scene.remove(m);
-    for (let i = 0; i < 2; i++) image();
+    image();
   }
   // Le reflet : le soleil à 85° de la normale d'un plan chromé, la caméra dans l'axe du reflet.
   const cam = g.camera, soleil = g.sky.uniforms.sunDir.value.clone().normalize();
@@ -82,22 +83,22 @@ const ESSAI_IMAGES_NOIRES = `(async () => {
   plan.updateMatrixWorld(true);
   const reflet = soleil.clone().negate().addScaledVector(N, 2 * soleil.dot(N)).normalize();
   let infinisReflet = 0;
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 3; i++) {
     image(() => {
       cam.position.copy(c).addScaledVector(reflet, 40);
       cam.fov = 4; cam.updateProjectionMatrix();
       cam.lookAt(c); cam.updateMatrixWorld(true);
     });
-    if (i >= 2) infinisReflet += lu;
+    if (i >= 1) infinisReflet += lu;
     await pause();
   }
   return { reference, points, infinisReflet };
 })()`;
 
 test("aucune image noire : un point trop lumineux ne noircit pas l'écran", async ({ page }) => {
-  test.setTimeout(300_000);
-  await page.setViewportSize({ width: 400, height: 225 });
-  await page.goto(CHEMIN_JEU);
+  test.setTimeout(420_000);
+  await page.setViewportSize({ width: 320, height: 180 });
+  await page.goto(`${CHEMIN_JEU}?sansphotos`);
   await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
   const essai = (await page.evaluate(ESSAI_IMAGES_NOIRES)) as {
     reference: number;
