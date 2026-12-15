@@ -288,6 +288,112 @@ test("la voiture roule sur ses quatre roues quand on accélère", async ({ page 
   expect(essai.auSol).toBe(true);
 });
 
+// Physique des deux-roues (15 décembre 2026). Une moto tourne en se penchant : à 90 km/h, le
+// guidon braqué à fond ne la fait plus pivoter sur place (elle tournait de plus de 5 rad/s), le
+// virage tient dans ce que l'inclinaison permet. Lancée dans le flanc d'une voiture garée, elle
+// ne la traverse plus et son pilote passe par-dessus.
+test("la moto tourne en se penchant et ne traverse pas une voiture", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Engin = {
+      x: number;
+      z: number;
+      heading: number;
+      speed: number;
+      isBoat?: boolean;
+      driver?: unknown;
+      bikeLean?: number;
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Engin): void;
+      removeVehicle(v: Engin): void;
+      input: { down: Set<string> };
+      vehicles: Engin[];
+      player: {
+        x: number;
+        z: number;
+        vehicle: unknown;
+        rag: unknown;
+        enterVehicle(v: Engin): void;
+        exitVehicle(force: boolean): void;
+      };
+      bodies: { ready: boolean; broken?: boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Engin;
+    // Une rue droite vers l'ouest (x décroissant), dégagée sur 230 m.
+    const X = 231.5,
+      Z = -104.4,
+      CAP = (3 * Math.PI) / 2;
+    const degager = () => {
+      for (const v of [...jeu.vehicles])
+        if (!v.isBoat && Math.abs(v.z - Z) < 7 && v.x < X + 10 && v.x > X - 240)
+          jeu.removeVehicle(v);
+    };
+    const monter = (type: string) => {
+      if (jeu.player.vehicle) jeu.player.exitVehicle(true);
+      for (let i = 0; i < 300 && jeu.player.rag; i++) jeu.update(1 / 30);
+      degager();
+      const m = new Modele(type, X, Z, CAP);
+      jeu.addVehicle(m);
+      jeu.player.x = X;
+      jeu.player.z = Z - 1.5;
+      jeu.player.enterVehicle(m);
+      for (let i = 0; i < 300 && m.driver !== "player"; i++) jeu.update(1 / 30);
+      return m;
+    };
+    const moto = monter("moto");
+    jeu.input.down.add("KeyW");
+    for (let i = 0; i < 75; i++) jeu.update(1 / 30);
+    const kmh = moto.speed * 3.6;
+    // Guidon à fond à gauche pendant une seconde.
+    jeu.input.down.add("KeyA");
+    const h0 = moto.heading;
+    let penche = 0;
+    for (let i = 0; i < 30; i++) {
+      jeu.update(1 / 30);
+      penche = Math.max(penche, Math.abs(moto.bikeLean ?? 0));
+    }
+    jeu.input.down.clear();
+    const tourne = Math.abs(((moto.heading - h0 + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
+    // Plein gaz dans le flanc d'une berline garée en travers de la rue, 90 m plus loin.
+    const m2 = monter("moto");
+    const voiture = new Modele("berline", X - 90, Z, 0);
+    jeu.addVehicle(voiture);
+    jeu.input.down.add("KeyW");
+    let ejecte = false;
+    for (let i = 0; i < 300 && !ejecte; i++) {
+      jeu.update(1 / 30);
+      ejecte = !jeu.player.vehicle;
+    }
+    jeu.input.down.clear();
+    return { kmh, penche, tourne, ejecte, devant: m2.x > voiture.x - 2.5 };
+  });
+  expect(essai.kmh).toBeGreaterThan(70);
+  expect(essai.penche).toBeGreaterThan(0.4);
+  expect(essai.tourne).toBeLessThan(0.9);
+  expect(essai.tourne).toBeGreaterThan(0.1);
+  expect(essai.ejecte).toBe(true);
+  expect(essai.devant).toBe(true);
+});
+
 // Régression du 6 décembre 2026 : le jeu gelait au bout d'une minute. Le moteur physique libérait
 // les réglages partagés des corps qui tombent dès que le premier était relâché ; le suivant lisait
 // de la mémoire libérée et le moteur mourait, arrêtant la boucle du jeu. On joue ici une minute de
