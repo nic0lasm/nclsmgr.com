@@ -762,6 +762,195 @@ test("un banc en bois cède sous une voiture lancée et la vitre d'un abribus é
   expect(essai.abri!.distance).toBeGreaterThan(1.5);
 });
 
+// Vitrines, bancs et balles (16 décembre 2026) : une voiture lancée dans une boutique s'arrêtait
+// contre une vitrine intacte, le héros à pied traversait les bancs, et le mètre solide au milieu
+// d'un abribus arrêtait les balles avant sa vitre. La vitrine éclate maintenant sous le choc, le
+// héros bute contre le banc, et la vitre de l'abribus prend la balle tirée de face.
+test("une voiture brise une vitrine, le héros bute sur un banc, la balle touche la vitre de l'abribus", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Voiture = {
+      x: number;
+      z: number;
+      speed: number;
+      halfL: number;
+      isBoat?: boolean;
+      driver?: unknown;
+    };
+    type Objet = {
+      x: number;
+      z: number;
+      ry: number;
+      kind: string;
+      down?: boolean;
+      broken?: boolean;
+    };
+    type Vitre = {
+      x: number;
+      z: number;
+      a: number;
+      b: number;
+      v0: number;
+      broken: boolean;
+      f: { nx: number; nz: number };
+    };
+    type Vec = { x: number; y: number; z: number };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      removeVehicle(v: Voiture): void;
+      input: { down: Set<string> };
+      vehicles: Voiture[];
+      grid: { blocked(x: number, z: number): boolean };
+      cam: { yaw: number };
+      world: { furniture: { knockables: Objet[] }; knockExtra?: { items: Objet[] } };
+      shotGlass: { index(): void; cells: Map<string, Vitre[]> };
+      weapons: {
+        trace(
+          o: Vec,
+          d: Vec,
+          max: number,
+          ignore: unknown,
+        ): { kind: string; target?: { glassOf?: Objet } } | null;
+      };
+      player: {
+        x: number;
+        z: number;
+        y: number;
+        heading: number;
+        h: { root: { position: { constructor: new (x: number, y: number, z: number) => Vec } } };
+        vehicle: unknown;
+        enterVehicle(v: Voiture): void;
+        exitVehicle(): void;
+      };
+      bodies: { ready: boolean; broken?: boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const pl = jeu.player;
+    const Vec3 = pl.h.root.position.constructor;
+    const tous = jeu.world.furniture.knockables.concat(
+      jeu.world.knockExtra ? jeu.world.knockExtra.items : [],
+    );
+    // Une vitrine large, basse, avec 30 m de chaussée libre devant (ni mur, ni mobilier).
+    jeu.shotGlass.index();
+    const vitres: Vitre[] = [];
+    for (const l of jeu.shotGlass.cells.values()) vitres.push(...l);
+    vitres.sort((a, b) => Math.hypot(a.x - pl.x, a.z - pl.z) - Math.hypot(b.x - pl.x, b.z - pl.z));
+    const libre = (p: Vitre) => {
+      const nx = p.f.nx,
+        nz = p.f.nz;
+      if (p.b - p.a < 1.2 || p.v0 > 1) return false;
+      for (let s = 1.2; s < 33; s += 0.5)
+        for (const l of [-1.1, 0, 1.1])
+          if (jeu.grid.blocked(p.x + nx * s + nz * l, p.z + nz * s - nx * l)) return false;
+      for (const q of tous) {
+        if (q.down) continue;
+        const le = (q.x - p.x) * nx + (q.z - p.z) * nz,
+          tr = (q.x - p.x) * nz - (q.z - p.z) * nx;
+        if (le > 0 && le < 33 && Math.abs(tr) < 2.4) return false;
+      }
+      return true;
+    };
+    const vitre = vitres.find(libre);
+    if (!vitre) return { vitre: false };
+    const nx = vitre.f.nx,
+      nz = vitre.f.nz;
+    for (const v of [...jeu.vehicles])
+      if (!v.isBoat && Math.hypot(v.x - vitre.x, v.z - vitre.z) < 60) jeu.removeVehicle(v);
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    const v = new Modele("berline", vitre.x + nx * 25, vitre.z + nz * 25, Math.atan2(-nx, -nz));
+    jeu.addVehicle(v);
+    pl.x = v.x;
+    pl.z = v.z;
+    pl.enterVehicle(v);
+    for (let i = 0; i < 300 && v.driver !== "player"; i++) jeu.update(1 / 30);
+    // Lancée à 35 km/h droit dans la vitrine.
+    let pointe = 0;
+    for (let i = 0; i < 480 && !vitre.broken; i++) {
+      const d = (v.x - vitre.x) * nx + (v.z - vitre.z) * nz;
+      if (v.speed * 3.6 < 35 && d > v.halfL + 0.6) jeu.input.down.add("KeyW");
+      else jeu.input.down.delete("KeyW");
+      jeu.update(1 / 60);
+      pointe = Math.max(pointe, v.speed * 3.6);
+    }
+    jeu.input.down.clear();
+    const brisee = vitre.broken;
+    pl.exitVehicle();
+    for (let i = 0; i < 60; i++) jeu.update(1 / 30);
+    // À pied, droit sur un banc en bois, de face : il bute contre lui.
+    const bancs = tous
+      .filter((o) => o.kind === "bench" && !o.down)
+      .sort((a, b) => Math.hypot(a.x - pl.x, a.z - pl.z) - Math.hypot(b.x - pl.x, b.z - pl.z));
+    let bute = -1;
+    for (const b of bancs.slice(0, 40)) {
+      const fx = Math.sin(b.ry),
+        fz = Math.cos(b.ry);
+      let ok = true;
+      for (let s = -3; s <= 3.5; s += 0.5)
+        if (jeu.grid.blocked(b.x + fx * s, b.z + fz * s)) ok = false;
+      if (!ok) continue;
+      pl.x = b.x + fx * 3;
+      pl.z = b.z + fz * 3;
+      pl.y = 0;
+      jeu.cam.yaw = Math.atan2(fx, fz);
+      pl.heading = jeu.cam.yaw + Math.PI;
+      jeu.input.down.add("KeyW");
+      let min = 9;
+      for (let i = 0; i < 150; i++) {
+        jeu.cam.yaw = Math.atan2(fx, fz);
+        jeu.update(1 / 60);
+        min = Math.min(min, (pl.x - b.x) * fx + (pl.z - b.z) * fz);
+      }
+      jeu.input.down.clear();
+      bute = min;
+      break;
+    }
+    // Une balle tirée de face au milieu d'un abribus : sa vitre du fond la prend.
+    const abris = jeu.world.furniture.knockables
+      .filter((o) => o.kind === "shelter" && !o.down && !o.broken)
+      .sort((a, b) => Math.hypot(a.x - pl.x, a.z - pl.z) - Math.hypot(b.x - pl.x, b.z - pl.z));
+    let vitreAbri = false;
+    for (const a of abris.slice(0, 10)) {
+      const fx = Math.sin(a.ry),
+        fz = Math.cos(a.ry);
+      const h = jeu.weapons.trace(
+        new Vec3(a.x + fx * 6, 1.3, a.z + fz * 6),
+        new Vec3(-fx, 0, -fz),
+        10,
+        pl,
+      );
+      if (h && h.kind === "wall") continue;
+      vitreAbri = !!(h && h.kind === "debris" && h.target && h.target.glassOf === a);
+      break;
+    }
+    return { vitre: true, brisee, pointe, bute, vitreAbri };
+  });
+  expect(essai.vitre).toBe(true);
+  expect(essai.pointe).toBeGreaterThan(25);
+  expect(essai.brisee).toBe(true);
+  // (le banc : 0,3 m de demi-profondeur, le héros 0,35 m de rayon)
+  expect(essai.bute).toBeGreaterThan(0.4);
+  expect(essai.vitreAbri).toBe(true);
+});
+
 // Régression du 6 décembre 2026 : le jeu gelait au bout d'une minute. Le moteur physique libérait
 // les réglages partagés des corps qui tombent dès que le premier était relâché ; le suivant lisait
 // de la mémoire libérée et le moteur mourait, arrêtant la boucle du jeu. On joue ici une minute de
