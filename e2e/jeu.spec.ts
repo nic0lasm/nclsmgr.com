@@ -663,6 +663,161 @@ test("une roue arrachée dans un choc roule seule et la voiture frotte sur son d
   expect(essai.reparee).toBe(true);
 });
 
+// Les tonneaux (16 décembre 2026). Une voiture qui se retournait gardait un toit intact. Le toit
+// s'enfonce maintenant à chaque choc sur la chaussée, le pare-brise se fêle, la carrosserie jette
+// des étincelles en glissant sur le toit, et une voiture restée sur le toit finit par prendre feu.
+test("une voiture qui fait des tonneaux s'écrase le toit, glisse en étincelles et prend feu sur le toit", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Voiture = {
+      x: number;
+      z: number;
+      heading: number;
+      speed: number;
+      upY: number;
+      isBoat?: boolean;
+      driver?: unknown;
+      dead?: boolean;
+      burnTimer?: number;
+      screenBroken?: boolean;
+      roofCrush: { d: number } | null;
+    };
+    type Vec = { Set(x: number, y: number, z: number): void };
+    type Quat = { Set(x: number, y: number, z: number, w: number): void };
+    type Vitesse = { GetX(): number; GetZ(): number };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      removeVehicle(v: Voiture): void;
+      input: { down: Set<string>; pressed: Set<string> };
+      vehicles: Voiture[];
+      player: { x: number; z: number; vehicle: unknown; enterVehicle(v: Voiture): void };
+      bodies: {
+        ready: boolean;
+        broken?: boolean;
+        dyn: {
+          cars: Map<Voiture, { id: unknown; body: { GetLinearVelocity(): Vitesse } }>;
+          world: {
+            tmpV: Vec;
+            tmpR: Vec;
+            tmpQ: Quat;
+            bi: {
+              SetAngularVelocity(id: unknown, v: Vec): void;
+              SetLinearVelocity(id: unknown, v: Vec): void;
+              SetPositionAndRotation(id: unknown, p: Vec, q: Quat, activer: number): void;
+            };
+          };
+        };
+      };
+      effects: { rimPts?: { userData: { n: number } } };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    // La rue droite vers l'ouest, la même que pour la roue arrachée : la berline y roule à
+    // 60 km/h, puis elle est lancée en tonneau (rotation autour de son axe, un peu en l'air et de
+    // côté).
+    const X = 95,
+      Z = -97.6;
+    for (const v of [...jeu.vehicles])
+      if (!v.isBoat && Math.abs(v.z - Z) < 12 && v.x < X + 15 && v.x > -5) jeu.removeVehicle(v);
+    const v = new Modele("berline", X, Z, (3 * Math.PI) / 2);
+    jeu.addVehicle(v);
+    jeu.player.x = X;
+    jeu.player.z = Z - 1.5;
+    jeu.player.enterVehicle(v);
+    for (let i = 0; i < 300 && v.driver !== "player"; i++) jeu.update(1 / 30);
+    jeu.input.down.add("KeyW");
+    let kmh = 0;
+    for (let i = 0; i < 200 && v.speed < 17; i++) {
+      jeu.update(1 / 30);
+      kmh = Math.max(kmh, v.speed * 3.6);
+    }
+    jeu.input.down.clear();
+    const D = jeu.bodies.dyn,
+      r = D.cars.get(v),
+      w = D.world;
+    if (!r) return { kmh, simulee: false };
+    const fx = Math.sin(v.heading),
+      fz = Math.cos(v.heading);
+    w.tmpV.Set(fx * 7, 0, fz * 7);
+    w.bi.SetAngularVelocity(r.id, w.tmpV);
+    const lv = r.body.GetLinearVelocity();
+    w.tmpV.Set(lv.GetX() + fz * 3, 3.5, lv.GetZ() - fx * 3);
+    w.bi.SetLinearVelocity(r.id, w.tmpV);
+    const n0 = jeu.effects.rimPts ? jeu.effects.rimPts.userData.n : 0;
+    let immobile = 0;
+    for (let i = 0; i < 300; i++) {
+      jeu.update(1 / 30);
+      if (v.upY < -0.5 && v.speed < 0.8) {
+        if (++immobile > 20) break;
+      } else immobile = 0;
+    }
+    const etincelles = (jeu.effects.rimPts ? jeu.effects.rimPts.userData.n : 0) - n0;
+    const toit = v.roofCrush ? v.roofCrush.d : 0;
+    const pareBrise = !!v.screenBroken;
+    // (si ce tonneau-là s'est fini sur les roues ou sur le flanc, la voiture est posée sur le toit)
+    if (!(v.upY < -0.5)) {
+      const h = v.heading;
+      w.tmpR.Set(v.x, 1.7, v.z);
+      w.tmpQ.Set(Math.sin(h / 2), 0, Math.cos(h / 2), 0);
+      w.bi.SetPositionAndRotation(r.id, w.tmpR, w.tmpQ, 0);
+      for (let i = 0; i < 60; i++) jeu.update(1 / 30);
+    }
+    const retournee = v.upY < -0.5;
+    // Le héros sort ; restée sur le toit, la voiture fume puis prend feu.
+    jeu.input.pressed.add("KeyF");
+    jeu.update(1 / 30);
+    jeu.input.pressed.clear();
+    for (let i = 0; i < 30; i++) jeu.update(1 / 30);
+    const sorti = jeu.player.vehicle !== v;
+    jeu.player.x = v.x + 12;
+    jeu.player.z = v.z + 3;
+    let feu = 0;
+    for (let i = 0; i < 40 * 30 && !(v.burnTimer! > 0) && !v.dead; i++) {
+      jeu.update(1 / 30);
+      feu = i / 30;
+    }
+    return {
+      kmh,
+      simulee: true,
+      toit,
+      pareBrise,
+      etincelles,
+      retournee,
+      sorti,
+      brule: v.burnTimer! > 0 || !!v.dead,
+      feu,
+    };
+  });
+  expect(essai.simulee).toBe(true);
+  expect(essai.kmh).toBeGreaterThan(55);
+  expect(essai.toit, JSON.stringify(essai)).toBeGreaterThan(0.04);
+  expect(essai.pareBrise).toBe(true);
+  expect(essai.etincelles, JSON.stringify(essai)).toBeGreaterThan(10);
+  expect(essai.retournee).toBe(true);
+  expect(essai.sorti).toBe(true);
+  expect(essai.brule, JSON.stringify(essai)).toBe(true);
+  expect(essai.feu).toBeGreaterThan(8);
+});
+
 // Les bordures (16 décembre 2026). Le sol du moteur physique est une dalle plate : une voiture
 // passait de la chaussée au trottoir sans un à-coup et une moto prenait la bordure en biais à
 // pleine vitesse sans broncher. Les bordures relevées par la Métropole sont maintenant des
