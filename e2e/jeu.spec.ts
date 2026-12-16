@@ -1347,6 +1347,90 @@ test("une voiture brise une vitrine, le héros bute sur un banc, la balle touche
   expect(essai.vitreAbri).toBe(true);
 });
 
+// Physique de l'eau (16 décembre 2026). Rien ne pouvait tomber dans le Rhône ni la Saône : pour
+// le moteur physique, l'eau était un mur de 24 m au ras du parapet, et un corps projeté par-dessus
+// restait couché en l'air sur le parapet. Désormais un corps qui passe le parapet tombe les quatre
+// mètres jusqu'à l'eau, flotte et dérive avec le courant ; le héros, lui, se met à nager.
+test("un corps projeté par-dessus le parapet tombe dans le Rhône et le héros se met à nager", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Corps = {
+      pp?: { x: number; y: number; z: number };
+      asleep?: boolean;
+      kick(v: { x: number; y: number; z: number }, s: number): void;
+    };
+    type Passant = { rag: Corps | null; dead: boolean; die(de: null): void };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      player: {
+        x: number;
+        y: number;
+        z: number;
+        heading: number;
+        swim?: boolean;
+        rag: unknown;
+        knockDown(v: { x: number; y: number; z: number }, spin: number): boolean;
+      };
+      peds: { spawnCiv(x: number, z: number, o: object): Passant };
+      bodies: { ready: boolean; broken?: boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    // Le quai du Rhône côté Presqu'île (parapet en x = 235, l'eau au-delà, pas de péniche ici).
+    const pl = jeu.player;
+    pl.x = 232.2;
+    pl.z = -15;
+    pl.y = 0;
+    pl.heading = Math.PI / 2;
+    const p = jeu.peds.spawnCiv(233.3, -10.5, {});
+    for (let i = 0; i < 30; i++) jeu.update(1 / 30);
+    p.die(null);
+    jeu.update(1 / 30);
+    p.rag?.kick({ x: 6, y: 4.2, z: 0 }, 1);
+    const renverse = pl.knockDown({ x: 7, y: 4.5, z: 0 }, 2);
+    for (let i = 0; i < 150; i++) {
+      jeu.update(1 / 30);
+      if (i % 10 === 0) await pause();
+    }
+    const c1 = p.rag?.pp ? { ...p.rag.pp } : null;
+    for (let i = 0; i < 90; i++) jeu.update(1 / 30);
+    const c2 = p.rag?.pp ? { ...p.rag.pp } : null;
+    return {
+      renverse,
+      nage: !!pl.swim,
+      xHeros: pl.x,
+      yHeros: pl.y,
+      corps: c1,
+      derive: c1 && c2 ? Math.hypot(c2.x - c1.x, c2.z - c1.z) : 0,
+      fige: !!p.rag?.asleep,
+    };
+  });
+  expect(essai.renverse).toBe(true);
+  // Le héros est passé par-dessus le parapet et nage dans le fleuve.
+  expect(essai.nage).toBe(true);
+  expect(essai.xHeros).toBeGreaterThan(236);
+  expect(essai.yHeros).toBeLessThan(-3.5);
+  // Le passant est tombé dans l'eau (4,2 m sous la rue), y flotte et dérive avec le courant.
+  expect(essai.corps).not.toBeNull();
+  expect(essai.corps!.x).toBeGreaterThan(236);
+  expect(essai.corps!.y).toBeLessThan(-3.5);
+  expect(essai.corps!.y).toBeGreaterThan(-6);
+  expect(essai.derive).toBeGreaterThan(0.3);
+  expect(essai.fige).toBe(false);
+});
+
 // Régression du 6 décembre 2026 : le jeu gelait au bout d'une minute. Le moteur physique libérait
 // les réglages partagés des corps qui tombent dès que le premier était relâché ; le suivant lisait
 // de la mémoire libérée et le moteur mourait, arrêtant la boucle du jeu. On joue ici une minute de
