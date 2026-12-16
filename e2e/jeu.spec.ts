@@ -608,6 +608,160 @@ test("un feu tricolore cède sous une voiture lancée et l'arrête au pas", asyn
   expect(essai!.lent.distance).toBeGreaterThan(2);
 });
 
+// Bancs et abribus (16 décembre 2026) : les bancs en bois étaient des fantômes que les voitures
+// traversaient, et un abribus n'avait qu'un mètre solide en son milieu. Un banc en bois cède
+// maintenant sous une voiture lancée qui passe, la vitre d'un abribus éclate au premier choc.
+test("un banc en bois cède sous une voiture lancée et la vitre d'un abribus éclate au choc", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Voiture = { x: number; z: number; speed: number; isBoat?: boolean; driver?: unknown };
+    type Objet = {
+      x: number;
+      z: number;
+      ry: number;
+      kind: string;
+      down?: boolean;
+      broken?: boolean;
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      removeVehicle(v: Voiture): void;
+      input: { down: Set<string> };
+      vehicles: Voiture[];
+      grid: { blocked(x: number, z: number): boolean };
+      world: { furniture: { knockables: Objet[] }; knockExtra?: { items: Objet[] } };
+      player: {
+        x: number;
+        z: number;
+        vehicle: unknown;
+        enterVehicle(v: Voiture): void;
+        exitVehicle(): void;
+      };
+      bodies: { ready: boolean; broken?: boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    const pl = jeu.player;
+    // La voie libre (largeur d'une voiture) de `av` m avant l'objet à `ap` m après : ni mur, ni
+    // autre mobilier (un banc de granit arrête une voiture).
+    const tous = jeu.world.furniture.knockables.concat(
+      jeu.world.knockExtra ? jeu.world.knockExtra.items : [],
+    );
+    const libre = (o: Objet, cap: number, av: number, ap: number) => {
+      const fx = Math.sin(cap),
+        fz = Math.cos(cap);
+      for (let s = -av; s < ap; s += 0.5) {
+        if (Math.abs(s) < 1.6) continue;
+        for (const l of [-1.1, 0, 1.1])
+          if (jeu.grid.blocked(o.x + fx * s + fz * l, o.z + fz * s - fx * l)) return false;
+      }
+      for (const q of tous) {
+        if (q === o || q.down || Math.abs(q.x - o.x) > av + 3 || Math.abs(q.z - o.z) > av + 3)
+          continue;
+        const le = (q.x - o.x) * fx + (q.z - o.z) * fz,
+          tr = (q.x - o.x) * fz - (q.z - o.z) * fx;
+        if (le > -av - 3 && le < ap + 3 && Math.abs(tr) < 2.6) return false;
+      }
+      return true;
+    };
+    const proches = (l: Objet[]) =>
+      l
+        .filter((o) => !o.down)
+        .sort((a, b) => Math.hypot(a.x - pl.x, a.z - pl.z) - Math.hypot(b.x - pl.x, b.z - pl.z))
+        .slice(0, 300);
+    const trouver = (l: Objet[], av: number, ap: number, face: boolean) => {
+      for (const o of proches(l)) {
+        const caps = face ? [o.ry + Math.PI] : [0, 1, 2, 3].map((k) => o.ry + (k * Math.PI) / 2);
+        for (const cap of caps) if (libre(o, cap, av, ap)) return { o, cap };
+      }
+      return null;
+    };
+    const lancer = (c: { o: Objet; cap: number }, recul: number) => {
+      const fx = Math.sin(c.cap),
+        fz = Math.cos(c.cap);
+      if (pl.vehicle) pl.exitVehicle();
+      for (const v of [...jeu.vehicles])
+        if (!v.isBoat && Math.hypot(v.x - c.o.x, v.z - c.o.z) < 50) jeu.removeVehicle(v);
+      const v = new Modele("berline", c.o.x - fx * recul, c.o.z - fz * recul, c.cap);
+      jeu.addVehicle(v);
+      pl.x = v.x;
+      pl.z = v.z;
+      pl.enterVehicle(v);
+      for (let i = 0; i < 300 && v.driver !== "player"; i++) jeu.update(1 / 30);
+      return v;
+    };
+    const bancs = (jeu.world.knockExtra ? jeu.world.knockExtra.items : []).filter(
+      (o) => o.kind === "bench",
+    );
+    const abris = jeu.world.furniture.knockables.filter((o) => o.kind === "shelter");
+    const b = trouver(bancs, 36, 14, false);
+    const a = trouver(abris, 8, 0, true);
+    if (!b || !a) return { b: !!b, a: !!a };
+    // Lancée à plus de 40 km/h : le banc cède, la voiture passe.
+    const v1 = lancer(b, 34);
+    jeu.input.down.add("KeyW");
+    let avant = 0,
+      apres = -1,
+      t = -1;
+    for (let i = 0; i < 360; i++) {
+      jeu.update(1 / 60);
+      if (!b.o.down) avant = v1.speed * 3.6;
+      else if (t < 0) t = i;
+      // (l'ancien jeu : le banc ne tombe jamais, la voiture le traverse)
+      if (t < 0 && Math.hypot(v1.x - b.o.x, v1.z - b.o.z) < 1) t = i;
+      if (t >= 0 && i === t + 30) {
+        apres = v1.speed * 3.6;
+        break;
+      }
+    }
+    jeu.input.down.clear();
+    const banc = { tombe: !!b.o.down, avant, apres };
+    for (let i = 0; i < 120; i++) jeu.update(1 / 30);
+    // Au pas, de face : la vitre éclate, l'abribus tient, la voiture s'arrête contre lui.
+    const v2 = lancer(a, 7);
+    jeu.input.down.add("KeyW");
+    let pointe = 0;
+    for (let i = 0; i < 150; i++) {
+      jeu.update(1 / 60);
+      pointe = Math.max(pointe, v2.speed * 3.6);
+    }
+    jeu.input.down.clear();
+    const abri = {
+      vitre: !!a.o.broken,
+      tombe: !!a.o.down,
+      pointe,
+      distance: Math.hypot(v2.x - a.o.x, v2.z - a.o.z),
+    };
+    return { b: true, a: true, banc, abri };
+  });
+  expect(essai.b && essai.a).toBe(true);
+  expect(essai.banc!.tombe).toBe(true);
+  expect(essai.banc!.avant).toBeGreaterThan(40);
+  expect(essai.banc!.apres).toBeGreaterThan(essai.banc!.avant * 0.7);
+  expect(essai.abri!.vitre).toBe(true);
+  expect(essai.abri!.tombe).toBe(false);
+  expect(essai.abri!.distance).toBeGreaterThan(1.5);
+});
+
 // Régression du 6 décembre 2026 : le jeu gelait au bout d'une minute. Le moteur physique libérait
 // les réglages partagés des corps qui tombent dès que le premier était relâché ; le suivant lisait
 // de la mémoire libérée et le moteur mourait, arrêtant la boucle du jeu. On joue ici une minute de
