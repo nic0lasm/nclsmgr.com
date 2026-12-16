@@ -305,6 +305,7 @@ test("la moto tourne en se penchant et ne traverse pas une voiture", async ({ pa
       isBoat?: boolean;
       driver?: unknown;
       bikeLean?: number;
+      dyn?: unknown;
     };
     type Jeu = {
       renderer: { setAnimationLoop(f: null): void };
@@ -319,10 +320,13 @@ test("la moto tourne en se penchant et ne traverse pas une voiture", async ({ pa
         z: number;
         vehicle: unknown;
         rag: unknown;
+        getup?: unknown;
+        dead?: boolean;
         enterVehicle(v: Engin): void;
         exitVehicle(force: boolean): void;
       };
       bodies: { ready: boolean; broken?: boolean };
+      peds: { list: { x: number; z: number; inVehicle?: unknown }[] };
     };
     const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
     jeu.renderer.setAnimationLoop(null);
@@ -342,16 +346,41 @@ test("la moto tourne en se penchant et ne traverse pas une voiture", async ({ pa
     const X = 231.5,
       Z = -104.4,
       CAP = (3 * Math.PI) / 2;
+    // La rue gardée vide à chaque image : ni voiture débouchant d'une rue voisine, ni passant
+    // (garde : seuls la moto du héros et l'obstacle voulu y restent).
+    const garder = new Set<Engin>();
     const degager = () => {
       for (const v of [...jeu.vehicles])
-        if (!v.isBoat && Math.abs(v.z - Z) < 7 && v.x < X + 10 && v.x > X - 240)
+        if (!v.isBoat && !garder.has(v) && Math.abs(v.z - Z) < 7 && v.x < X + 10 && v.x > X - 240)
           jeu.removeVehicle(v);
+      for (const p of jeu.peds.list)
+        if (!p.inVehicle && Math.abs(p.z - Z) < 7 && p.x < X + 10 && p.x > X - 240) p.z += 30;
     };
+    const pas = (n: number, fin?: () => boolean) => {
+      for (let i = 0; i < n; i++) {
+        degager();
+        jeu.update(1 / 30);
+        if (fin && fin()) return;
+      }
+    };
+    // Ce qui pourrait retenir la moto, rendu avec le résultat si l'essai échoue.
+    const etat = (m: Engin) => ({
+      x: Math.round(m.x),
+      pilote: m.driver === "player",
+      dyn: !!m.dyn,
+      sur: !!jeu.player.vehicle,
+      rag: !!jeu.player.rag,
+      relève: !!jeu.player.getup,
+      mort: !!jeu.player.dead,
+    });
     const monter = (type: string) => {
       if (jeu.player.vehicle) jeu.player.exitVehicle(true);
-      for (let i = 0; i < 300 && jeu.player.rag; i++) jeu.update(1 / 30);
+      for (let i = 0; i < 300 && (jeu.player.rag || jeu.player.getup || jeu.player.dead); i++)
+        jeu.update(1 / 30);
+      garder.clear();
       degager();
       const m = new Modele(type, X, Z, CAP);
+      garder.add(m);
       jeu.addVehicle(m);
       jeu.player.x = X;
       jeu.player.z = Z - 1.5;
@@ -360,15 +389,17 @@ test("la moto tourne en se penchant et ne traverse pas une voiture", async ({ pa
       return m;
     };
     const moto = monter("moto");
+    const avant = etat(moto);
     jeu.input.down.add("KeyW");
-    for (let i = 0; i < 75; i++) jeu.update(1 / 30);
+    pas(75);
     const kmh = moto.speed * 3.6;
+    const lancee = etat(moto);
     // Guidon à fond à gauche pendant une seconde.
     jeu.input.down.add("KeyA");
     const h0 = moto.heading;
     let penche = 0;
     for (let i = 0; i < 30; i++) {
-      jeu.update(1 / 30);
+      pas(1);
       penche = Math.max(penche, Math.abs(moto.bikeLean ?? 0));
     }
     jeu.input.down.clear();
@@ -376,17 +407,17 @@ test("la moto tourne en se penchant et ne traverse pas une voiture", async ({ pa
     // Plein gaz dans le flanc d'une berline garée en travers de la rue, 90 m plus loin.
     const m2 = monter("moto");
     const voiture = new Modele("berline", X - 90, Z, 0);
+    garder.add(voiture);
     jeu.addVehicle(voiture);
     jeu.input.down.add("KeyW");
     let ejecte = false;
-    for (let i = 0; i < 300 && !ejecte; i++) {
-      jeu.update(1 / 30);
-      ejecte = !jeu.player.vehicle;
-    }
+    pas(300, () => (ejecte = !jeu.player.vehicle));
     jeu.input.down.clear();
-    return { kmh, penche, tourne, ejecte, devant: m2.x > voiture.x - 2.5 };
+    return { kmh, penche, tourne, ejecte, devant: m2.x > voiture.x - 2.5, avant, lancee };
   });
-  expect(essai.kmh).toBeGreaterThan(70);
+  expect(essai.kmh, JSON.stringify({ avant: essai.avant, lancee: essai.lancee })).toBeGreaterThan(
+    70,
+  );
   expect(essai.penche).toBeGreaterThan(0.4);
   expect(essai.tourne).toBeLessThan(0.9);
   expect(essai.tourne).toBeGreaterThan(0.1);
@@ -485,6 +516,151 @@ test("une voiture lancée dans un mur se plie à l'avant", async ({ page }) => {
   expect(essai.rebond).toBeLessThan(1.5);
   expect(essai.abimee).toBe(true);
   if (essai.ejecte) expect(essai.perce).toBe(true);
+});
+
+// Les bordures (16 décembre 2026). Le sol du moteur physique est une dalle plate : une voiture
+// passait de la chaussée au trottoir sans un à-coup et une moto prenait la bordure en biais à
+// pleine vitesse sans broncher. Les bordures relevées par la Métropole sont maintenant des
+// pierres de 13 cm : la berline qui monte sur le trottoir à 30 km/h se soulève et ralentit,
+// la moto qui la prend en biais tombe, celle qui la prend de face la franchit.
+test("une voiture saute sur la bordure du trottoir et une moto qui la prend en biais tombe", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Engin = {
+      x: number;
+      y?: number;
+      z: number;
+      vx: number;
+      vz: number;
+      speed: number;
+      isBoat?: boolean;
+      dyn?: unknown;
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Engin): void;
+      removeVehicle(v: Engin): void;
+      input: { down: Set<string> };
+      vehicles: Engin[];
+      player: {
+        x: number;
+        z: number;
+        vehicle: Engin | null;
+        rag: unknown;
+        getup?: unknown;
+        enterVehicle(v: Engin): void;
+        exitVehicle(force?: boolean): void;
+      };
+      bodies: { ready: boolean; broken?: boolean };
+      peds: { list: { x: number; z: number; inVehicle?: unknown }[] };
+      kerbs: { hits: number };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Engin;
+    // Une rue est-ouest ; sa bordure nord court de x 181 à 186 vers z = -99,5.
+    const pl = jeu.player;
+    let mien: Engin | null = null;
+    const degager = () => {
+      for (const v of [...jeu.vehicles])
+        if (v !== mien && !v.isBoat && Math.abs(v.x - 180) < 30 && Math.abs(v.z + 104) < 25)
+          jeu.removeVehicle(v);
+      for (const p of jeu.peds.list)
+        if (!p.inVehicle && Math.abs(p.x - 180) < 30 && Math.abs(p.z + 104) < 25) p.x += 80;
+    };
+    const monter = (type: string, x: number, z: number, cap: number) => {
+      if (pl.vehicle) pl.exitVehicle(true);
+      for (let i = 0; i < 300 && (pl.rag || pl.getup); i++) jeu.update(1 / 30);
+      mien = null;
+      degager();
+      const m = new Modele(type, x, z, cap);
+      mien = m;
+      jeu.addVehicle(m);
+      pl.x = x;
+      pl.z = z;
+      pl.enterVehicle(m);
+      for (let i = 0; i < 10; i++) {
+        degager();
+        jeu.update(1 / 30);
+      }
+      return m;
+    };
+    // La berline, droit sur la bordure à 30 km/h, puis pied levé.
+    const b = monter("berline", 183, -118, 0);
+    jeu.input.down.add("KeyW");
+    for (let i = 0; i < 200 && b.speed < 30 / 3.6; i++) {
+      degager();
+      jeu.update(1 / 30);
+    }
+    jeu.input.down.clear();
+    const h0 = jeu.kerbs.hits,
+      v0 = b.speed,
+      z0 = b.z;
+    let leve = 0;
+    for (let i = 0; i < 60 && b.z < -94; i++) {
+      degager();
+      jeu.update(1 / 30);
+      leve = Math.max(leve, b.y ?? 0);
+    }
+    const voiture = {
+      depart: z0,
+      leve,
+      roues: jeu.kerbs.hits - h0,
+      perdu: (v0 - b.speed) * 3.6,
+      moteur: !!b.dyn,
+    };
+    // La moto, à 7° de la bordure, lancée à 43 km/h.
+    const cap = Math.atan2(14, 1.6);
+    const m = monter("moto", 172, -101, cap);
+    m.vx = Math.sin(cap) * 12;
+    m.vz = Math.cos(cap) * 12;
+    jeu.input.down.add("KeyW");
+    let tombe = false;
+    for (let i = 0; i < 45 && !tombe; i++) {
+      degager();
+      jeu.update(1 / 30);
+      tombe = !pl.vehicle;
+    }
+    jeu.input.down.clear();
+    // La même, de face, à 36 km/h : elle passe.
+    const m2 = monter("moto", 183, -105, 0);
+    m2.vz = 10;
+    jeu.input.down.add("KeyW");
+    let passe = true;
+    for (let i = 0; i < 30 && m2.z < -96; i++) {
+      degager();
+      jeu.update(1 / 30);
+      if (!pl.vehicle) passe = false;
+    }
+    jeu.input.down.clear();
+    return { voiture, tombe, passe, deFace: m2.z };
+  });
+  // La berline a monté le trottoir en se soulevant, chaque roue a touché la pierre.
+  expect(essai.voiture.moteur).toBe(true);
+  expect(essai.voiture.depart).toBeLessThan(-101);
+  expect(essai.voiture.leve).toBeGreaterThan(0.03);
+  expect(essai.voiture.roues).toBeGreaterThanOrEqual(2);
+  expect(essai.voiture.perdu).toBeGreaterThan(1);
+  expect(essai.tombe).toBe(true);
+  expect(essai.passe).toBe(true);
+  expect(essai.deFace).toBeGreaterThan(-96);
 });
 
 // Les pentes (16 décembre 2026). Le sol du moteur physique est plat, la ville est dessinée
