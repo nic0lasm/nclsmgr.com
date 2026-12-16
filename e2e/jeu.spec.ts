@@ -394,6 +394,95 @@ test("la moto tourne en se penchant et ne traverse pas une voiture", async ({ pa
   expect(essai.devant).toBe(true);
 });
 
+// Chocs de voitures (15 décembre 2026). Lancée dans un mur à plus de 70 km/h, une berline se
+// plie à l'avant (la zone d'écrasement recule de plus de 30 cm ; elle restait intacte, le choc
+// tombant dans le délai ouvert par un premier effleurement), ne rebondit pas de plusieurs mètres,
+// et si le conducteur passe par le pare-brise, celui-ci est percé.
+test("une voiture lancée dans un mur se plie à l'avant", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Voiture = {
+      x: number;
+      z: number;
+      speed: number;
+      health: number;
+      isBoat?: boolean;
+      driver?: unknown;
+      crushF?: { d: number } | null;
+      screenGone?: boolean;
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      removeVehicle(v: Voiture): void;
+      input: { down: Set<string> };
+      vehicles: Voiture[];
+      player: {
+        x: number;
+        z: number;
+        vehicle: unknown;
+        enterVehicle(v: Voiture): void;
+      };
+      bodies: { ready: boolean; broken?: boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    // La même rue droite vers l'ouest : un immeuble la ferme vers x = 0,75.
+    const X = 95,
+      Z = -104.4;
+    for (const v of [...jeu.vehicles])
+      if (!v.isBoat && Math.abs(v.z - Z) < 7 && v.x < X + 10 && v.x > -5) jeu.removeVehicle(v);
+    const v = new Modele("berline", X, Z, (3 * Math.PI) / 2);
+    jeu.addVehicle(v);
+    jeu.player.x = X;
+    jeu.player.z = Z - 1.5;
+    jeu.player.enterVehicle(v);
+    for (let i = 0; i < 300 && v.driver !== "player"; i++) jeu.update(1 / 30);
+    const sante = v.health;
+    jeu.input.down.add("KeyW");
+    let kmh = 0,
+      xChoc = 0,
+      i = 0;
+    // (jusqu'à l'arrêt contre le mur : un réverbère plié en route compte aussi)
+    for (; i < 450 && !(kmh > 50 && v.speed < 2.5); i++) {
+      jeu.update(1 / 30);
+      kmh = Math.max(kmh, v.speed * 3.6);
+      xChoc = v.x;
+    }
+    jeu.input.down.clear();
+    for (let j = 0; j < 90; j++) jeu.update(1 / 30);
+    return {
+      kmh,
+      pli: v.crushF ? v.crushF.d : 0,
+      rebond: v.x - xChoc,
+      abimee: v.health < sante - 200,
+      ejecte: jeu.player.vehicle !== v,
+      perce: !!v.screenGone,
+    };
+  });
+  expect(essai.kmh).toBeGreaterThan(70);
+  expect(essai.pli).toBeGreaterThan(0.3);
+  expect(essai.rebond).toBeLessThan(1.5);
+  expect(essai.abimee).toBe(true);
+  if (essai.ejecte) expect(essai.perce).toBe(true);
+});
+
 // Régression du 6 décembre 2026 : le jeu gelait au bout d'une minute. Le moteur physique libérait
 // les réglages partagés des corps qui tombent dès que le premier était relâché ; le suivant lisait
 // de la mémoire libérée et le moteur mourait, arrêtant la boucle du jeu. On joue ici une minute de
