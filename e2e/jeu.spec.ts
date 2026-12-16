@@ -1431,6 +1431,168 @@ test("un corps projeté par-dessus le parapet tombe dans le Rhône et le héros 
   expect(essai.fige).toBe(false);
 });
 
+// Les objets de la rue se prennent et se lancent : une chaise de terrasse jetée sur un passant le
+// renverse, une autre jetée sur le flanc d'une voiture la cabosse ou en brise la vitre.
+test("une chaise de terrasse lancée renverse un passant et cabosse une voiture", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Objet = { kind: string; x: number; z: number; down?: boolean; off?: boolean };
+    type Passant = {
+      health: number;
+      dead: boolean;
+      fly: unknown;
+      rag: unknown;
+      state: string;
+      speed: number;
+      timer: number;
+      remove(): void;
+    };
+    type Vehicule = {
+      rev: number;
+      doors?: { glassGone?: boolean }[];
+      screenBroken?: boolean;
+      isBoat?: boolean;
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      player: { x: number; z: number; heading: number; speed: number; vx: number; vz: number };
+      peds: {
+        list: (Passant & { x: number; z: number; persistent?: boolean })[];
+        spawnCiv(x: number, z: number, o: object): Passant | null;
+      };
+      bodies: { ready: boolean; broken?: boolean };
+      debris: { hash: Map<string, Objet[]> };
+      carry: { held: unknown; throwIt(): void };
+      input: { pressed: Set<string> };
+      camera: {
+        position: { set(x: number, y: number, z: number): void };
+        lookAt(x: number, y: number, z: number): void;
+        updateMatrixWorld(): void;
+      };
+      vehicles: (Vehicule & { x: number; z: number })[];
+      addVehicle(v: Vehicule): void;
+      removeVehicle(v: Vehicule): void;
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const pl = jeu.player;
+    const pris = new Set<Objet>();
+    // Le héros va prendre une chaise debout (la plus proche), puis revient l'arme à la main dans
+    // une rue droite et dégagée vers le nord (x = 14,5).
+    const prendre = async () => {
+      const chaises: Objet[] = [];
+      for (const l of jeu.debris.hash.values())
+        for (const o of l)
+          if (o.kind === "chair" && !o.down && !o.off && !pris.has(o)) chaises.push(o);
+      chaises.sort(
+        (a, b) => Math.hypot(a.x - pl.x, a.z - pl.z) - Math.hypot(b.x - pl.x, b.z - pl.z),
+      );
+      for (const c of chaises.slice(0, 40))
+        for (let a = 0; a < 8; a++) {
+          const h = (a * Math.PI) / 4;
+          pris.add(c);
+          pl.x = c.x - Math.sin(h) * 0.9;
+          pl.z = c.z - Math.cos(h) * 0.9;
+          pl.heading = h;
+          pl.speed = pl.vx = pl.vz = 0;
+          jeu.update(1 / 60);
+          jeu.input.pressed.add("KeyG");
+          jeu.update(1 / 60);
+          jeu.input.pressed.clear();
+          if (jeu.carry.held) {
+            pl.x = 14.5;
+            pl.z = -377.5;
+            pl.heading = 0;
+            for (let i = 0; i < 3; i++) jeu.update(1 / 60);
+            await pause();
+            return true;
+          }
+        }
+      return false;
+    };
+    const degager = () => {
+      for (const v of [...jeu.vehicles])
+        if (!v.isBoat && Math.abs(v.x - 14.5) < 12 && v.z > -390 && v.z < -350)
+          jeu.removeVehicle(v);
+      for (const p of [...jeu.peds.list])
+        if (!p.persistent && Math.abs(p.x - 14.5) < 12 && p.z > -390 && p.z < -350) {
+          p.remove();
+          jeu.peds.list.splice(jeu.peds.list.indexOf(p), 1);
+        }
+    };
+    const viser = (x: number, y: number, z: number) => {
+      jeu.camera.position.set(pl.x, 1.9, pl.z - 3);
+      jeu.camera.lookAt(x, y, z);
+      jeu.camera.updateMatrixWorld();
+    };
+    // 1. Sur un passant à 5 m.
+    if (!(await prendre())) return { chaise: false };
+    degager();
+    const passant = jeu.peds.spawnCiv(14.5, -372.5, {});
+    if (!passant) return { chaise: true, passant: false };
+    passant.state = "idle";
+    passant.speed = 0;
+    passant.timer = 99;
+    const sante = passant.health;
+    viser(14.5, 1.1, -372.5);
+    jeu.carry.throwIt();
+    let tombe = false;
+    for (let i = 0; i < 120; i++) {
+      jeu.update(1 / 60);
+      if (passant.fly || passant.rag || passant.dead) tombe = true;
+      if (i % 10 === 0) await pause();
+    }
+    const blesse = passant.health < sante;
+    // 2. Sur le flanc d'une voiture garée en travers à 5,5 m.
+    if (!(await prendre())) return { chaise: true, passant: true, tombe, blesse, voiture: false };
+    degager();
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      t: string,
+      x: number,
+      z: number,
+      h: number,
+    ) => Vehicule & { x: number; z: number };
+    const v = new Modele("berline", 14.5, -372, Math.PI / 2);
+    jeu.addVehicle(v);
+    for (let i = 0; i < 3; i++) jeu.update(1 / 60);
+    viser(14.5, 1.0, -372);
+    jeu.carry.throwIt();
+    for (let i = 0; i < 150; i++) {
+      jeu.update(1 / 60);
+      if (i % 10 === 0) await pause();
+    }
+    const vitres = (v.doors || []).filter((d) => d.glassGone).length;
+    return {
+      chaise: true,
+      passant: true,
+      tombe,
+      blesse,
+      voiture: true,
+      touchee: v.rev > 0 || vitres > 0 || !!v.screenBroken,
+    };
+  });
+  expect(essai.chaise).toBe(true);
+  expect(essai.passant).toBe(true);
+  // Le passant touché par la chaise est renversé et blessé.
+  expect(essai.tombe).toBe(true);
+  expect(essai.blesse).toBe(true);
+  // La voiture touchée au flanc est cabossée ou a perdu une vitre.
+  expect(essai.voiture).toBe(true);
+  expect(essai.touchee).toBe(true);
+});
+
 // Régression du 6 décembre 2026 : le jeu gelait au bout d'une minute. Le moteur physique libérait
 // les réglages partagés des corps qui tombent dès que le premier était relâché ; le suivant lisait
 // de la mémoire libérée et le moteur mourait, arrêtant la boucle du jeu. On joue ici une minute de
