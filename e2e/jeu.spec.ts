@@ -518,6 +518,151 @@ test("une voiture lancée dans un mur se plie à l'avant", async ({ page }) => {
   if (essai.ejecte) expect(essai.perce).toBe(true);
 });
 
+// Roues arrachées (16 décembre 2026). Un choc violent sur un coin arrache la roue : elle part
+// avec la vitesse de la voiture, roule seule et finit couchée sur la chaussée ; la voiture reste
+// sur son disque de frein, son coin s'affaisse et le disque frotte en étincelles ; le garage
+// remet une roue. La berline est lancée à 90 km/h dans l'angle d'un immeuble ; si le choc n'a
+// pas emporté la roue (le hasard du choc), elle est arrachée comme le choc l'aurait fait.
+test("une roue arrachée dans un choc roule seule et la voiture frotte sur son disque", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Point = { x: number; y: number; z: number };
+    type Roue = { parent: { position: Point }; getWorldPosition(p: Point): Point };
+    type Voiture = {
+      x: number;
+      z: number;
+      speed: number;
+      isBoat?: boolean;
+      driver?: unknown;
+      lostN?: number;
+      stalled?: boolean;
+      lostW?: boolean[] | null;
+      flatW?: boolean[] | null;
+      wheels: Roue[];
+      loseWheel(i: number, elan: number): boolean;
+      repairBody(): void;
+    };
+    type Piece = { position: Point; quaternion: { x: number; y: number; z: number; w: number } };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      removeVehicle(v: Voiture): void;
+      input: { down: Set<string> };
+      vehicles: Voiture[];
+      player: { x: number; z: number; vehicle: unknown; enterVehicle(v: Voiture): void };
+      bodies: { ready: boolean; broken?: boolean };
+      grid: { blocked(x: number, z: number): boolean };
+      looseWheels: { count: number; last: { d: { piece: Piece | null } } | null };
+      effects: { rimPts?: { userData: { n: number } } };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    // La rue droite vers l'ouest : l'immeuble la ferme à x = 0,75 jusqu'à z = -98,25, puis
+    // recule d'un mètre. La berline, en z = -97,6, le prend du coin avant droit.
+    const X = 95,
+      Z = -97.6;
+    for (const v of [...jeu.vehicles])
+      if (!v.isBoat && Math.abs(v.z - Z) < 9 && v.x < X + 15 && v.x > -5) jeu.removeVehicle(v);
+    const v = new Modele("berline", X, Z, (3 * Math.PI) / 2);
+    jeu.addVehicle(v);
+    jeu.player.x = X;
+    jeu.player.z = Z - 1.5;
+    jeu.player.enterVehicle(v);
+    for (let i = 0; i < 300 && v.driver !== "player"; i++) jeu.update(1 / 30);
+    jeu.input.down.add("KeyW");
+    let kmh = 0;
+    for (let i = 0; i < 450 && !(kmh > 50 && v.speed < 2.5); i++) {
+      jeu.update(1 / 30);
+      kmh = Math.max(kmh, v.speed * 3.6);
+    }
+    jeu.input.down.clear();
+    const parLeChoc = !!v.lostN;
+    if (!parLeChoc) v.loseWheel(1, 6);
+    const i = v.lostW ? v.lostW.indexOf(true) : -1;
+    const L = jeu.looseWheels.last;
+    const piece = L && L.d.piece;
+    if (!piece) return { kmh, parLeChoc, arrachee: false };
+    const depart = { x: piece.position.x, z: piece.position.z };
+    let course = 0;
+    for (let j = 0; j < 240; j++) {
+      jeu.update(1 / 30);
+      course = Math.max(
+        course,
+        Math.hypot(piece.position.x - depart.x, piece.position.z - depart.z),
+      );
+    }
+    // Couchée (son axe, le y de la pièce, presque vertical) ou appuyée contre un mur : au sol,
+    // hors des murs.
+    const q = piece.quaternion;
+    const axeY = 1 - 2 * (q.x * q.x + q.z * q.z);
+    const auSol = piece.position.y < 0.45 && !jeu.grid.blocked(piece.position.x, piece.position.z);
+    // Le coin sans roue, plus bas que l'autre coin du même essieu.
+    const Vecteur = piece.position.constructor as new () => Point;
+    const coin = (k: number) => v.wheels[k].getWorldPosition(new Vecteur()).y;
+    const autre = i < 2 ? 1 - i : 5 - i;
+    const affaisse = coin(autre) - coin(i);
+    // En marche arrière sur le disque : il frotte en étincelles (le conducteur passé par le
+    // pare-brise reprend le volant).
+    if (jeu.player.vehicle !== v) {
+      jeu.player.x = v.x;
+      jeu.player.z = v.z + 2;
+      jeu.player.enterVehicle(v);
+      for (let j = 0; j < 300 && v.driver !== "player"; j++) jeu.update(1 / 30);
+    }
+    // (le moteur a pu caler dans le choc : il est reparti)
+    v.stalled = false;
+    const etincelles0 = jeu.effects.rimPts ? jeu.effects.rimPts.userData.n : 0;
+    jeu.input.down.add("KeyS");
+    let recul = 0;
+    for (let j = 0; j < 90; j++) {
+      jeu.update(1 / 30);
+      recul = Math.max(recul, v.speed * 3.6);
+    }
+    jeu.input.down.clear();
+    const etincelles = (jeu.effects.rimPts ? jeu.effects.rimPts.userData.n : 0) - etincelles0;
+    v.repairBody();
+    return {
+      kmh,
+      parLeChoc,
+      arrachee: true,
+      course,
+      couchee: Math.abs(axeY) > 0.8,
+      auSol,
+      affaisse,
+      etincelles,
+      recul,
+      auVolant: v.driver === "player",
+      reparee: !v.lostW && !v.flatW,
+    };
+  });
+  expect(essai.kmh).toBeGreaterThan(70);
+  expect(essai.arrachee).toBe(true);
+  expect(essai.course).toBeGreaterThan(0.5);
+  expect(essai.auSol).toBe(true);
+  expect(essai.affaisse).toBeGreaterThan(0.08);
+  expect(essai, JSON.stringify(essai)).toMatchObject({ auVolant: true });
+  expect(essai.etincelles, JSON.stringify(essai)).toBeGreaterThan(10);
+  expect(essai.reparee).toBe(true);
+});
+
 // Les bordures (16 décembre 2026). Le sol du moteur physique est une dalle plate : une voiture
 // passait de la chaussée au trottoir sans un à-coup et une moto prenait la bordure en biais à
 // pleine vitesse sans broncher. Les bordures relevées par la Métropole sont maintenant des
