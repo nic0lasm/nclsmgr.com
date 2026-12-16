@@ -412,6 +412,7 @@ test("une voiture lancée dans un mur se plie à l'avant", async ({ page }) => {
       driver?: unknown;
       crushF?: { d: number } | null;
       screenGone?: boolean;
+      stalled?: boolean;
     };
     type Jeu = {
       renderer: { setAnimationLoop(f: null): void };
@@ -474,13 +475,133 @@ test("une voiture lancée dans un mur se plie à l'avant", async ({ page }) => {
       abimee: v.health < sante - 200,
       ejecte: jeu.player.vehicle !== v,
       perce: !!v.screenGone,
+      cale: !!v.stalled,
     };
   });
   expect(essai.kmh).toBeGreaterThan(70);
   expect(essai.pli).toBeGreaterThan(0.3);
+  // (plié de 40 cm et plus, le moteur a calé)
+  if (essai.pli >= 0.4) expect(essai.cale).toBe(true);
   expect(essai.rebond).toBeLessThan(1.5);
   expect(essai.abimee).toBe(true);
   if (essai.ejecte) expect(essai.perce).toBe(true);
+});
+
+// Les pentes (16 décembre 2026). Le sol du moteur physique est plat, la ville est dessinée
+// pliée sur le relief : rien ne pesait sur les pentes de la Croix-Rousse. Sur une rue à 11 %,
+// une berline sans frein à main dévale seule, un vélo monte au pas, et la même voiture,
+// conduite et arrêtée sans rien presser, tient sur place.
+test("sur une pente, une voiture sans frein dévale et un vélo monte au pas", async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Engin = {
+      x: number;
+      z: number;
+      vx: number;
+      vz: number;
+      speed: number;
+      isBoat?: boolean;
+      driver?: unknown;
+      dyn?: { prop?: boolean; ctrl: unknown } | null;
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Engin): void;
+      removeVehicle(v: Engin): void;
+      input: { down: Set<string> };
+      vehicles: Engin[];
+      player: {
+        x: number;
+        z: number;
+        vehicle: Engin | null;
+        rag: unknown;
+        enterVehicle(v: Engin): void;
+        exitVehicle(force?: boolean): void;
+      };
+      bodies: { ready: boolean; broken?: boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Engin;
+    // Une rue droite de la Croix-Rousse qui descend vers l'est (x croissant), 11 % de pente.
+    const X = -819,
+      Z = -845,
+      BAS = 1.551;
+    const dx = Math.sin(BAS),
+      dz = Math.cos(BAS);
+    const le_long = (v: Engin) => (v.x - X) * dx + (v.z - Z) * dz;
+    const descendre = () => {
+      if (!jeu.player.vehicle) return;
+      const o = jeu.player.vehicle;
+      jeu.player.exitVehicle(true);
+      for (let i = 0; i < 300 && jeu.player.rag; i++) jeu.update(1 / 30);
+      for (let i = 0; i < 30; i++) jeu.update(1 / 30);
+      jeu.removeVehicle(o);
+    };
+    const monter = (type: string, t: number, cap: number) => {
+      descendre();
+      for (const v of [...jeu.vehicles])
+        if (!v.isBoat && Math.hypot(v.x - X, v.z - Z) < 90) jeu.removeVehicle(v);
+      const m = new Modele(type, X + dx * t, Z + dz * t, cap);
+      jeu.addVehicle(m);
+      jeu.player.x = m.x + 3 * dz;
+      jeu.player.z = m.z - 3 * dx;
+      jeu.player.enterVehicle(m);
+      for (let i = 0; i < 300 && m.driver !== "player"; i++) jeu.update(1 / 30);
+      for (let i = 0; i < 15; i++) jeu.update(1 / 30);
+      return m;
+    };
+    // Arrêtée au volant sans rien presser : elle tient.
+    const tenue = monter("berline", -30, BAS);
+    const t0 = le_long(tenue);
+    for (let i = 0; i < 90; i++) jeu.update(1 / 30);
+    const tient = Math.abs(le_long(tenue) - t0);
+    // Puis laissée sans frein à main : elle dévale.
+    jeu.player.exitVehicle(true);
+    for (let i = 0; i < 60; i++) jeu.update(1 / 30);
+    // (à 8 m sur le côté : assez près pour que la voiture reste simulée, même en qualité basse)
+    jeu.player.x = tenue.x - 8 * dz;
+    jeu.player.z = tenue.z + 8 * dx;
+    const t1 = le_long(tenue);
+    let simulee = false;
+    for (let i = 0; i < 150; i++) {
+      if (tenue.dyn && !tenue.dyn.prop) {
+        tenue.dyn.ctrl = { throttle: 0, steer: 0, handbrake: false };
+        simulee = true;
+      }
+      jeu.update(1 / 30);
+    }
+    const devale = le_long(tenue) - t1;
+    jeu.removeVehicle(tenue);
+    // Un vélo, pédales à fond vers le haut, huit secondes.
+    const velo = monter("velo", 30, BAS + Math.PI);
+    jeu.input.down.add("KeyW");
+    for (let i = 0; i < 240; i++) jeu.update(1 / 30);
+    jeu.input.down.clear();
+    const veloKmh = velo.speed * 3.6;
+    descendre();
+    return { tient, simulee, devale, veloKmh };
+  });
+  expect(essai.simulee).toBe(true);
+  expect(essai.tient).toBeLessThan(0.3);
+  expect(essai.devale).toBeGreaterThan(5);
+  expect(essai.veloKmh).toBeGreaterThan(4);
+  expect(essai.veloKmh).toBeLessThan(16);
 });
 
 test("un feu tricolore cède sous une voiture lancée et l'arrête au pas", async ({ page }) => {
