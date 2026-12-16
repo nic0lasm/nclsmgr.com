@@ -483,6 +483,131 @@ test("une voiture lancée dans un mur se plie à l'avant", async ({ page }) => {
   if (essai.ejecte) expect(essai.perce).toBe(true);
 });
 
+test("un feu tricolore cède sous une voiture lancée et l'arrête au pas", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Voiture = { x: number; z: number; speed: number; isBoat?: boolean; driver?: unknown };
+    type Objet = { x: number; z: number; down?: boolean };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      removeVehicle(v: Voiture): void;
+      input: { down: Set<string> };
+      vehicles: Voiture[];
+      grid: { blocked(x: number, z: number): boolean };
+      world: { furniture: { items: { signal: Objet[] } } };
+      player: {
+        x: number;
+        z: number;
+        vehicle: unknown;
+        enterVehicle(v: Voiture): void;
+        exitVehicle(): void;
+      };
+      bodies: { ready: boolean; broken?: boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    const pl = jeu.player;
+    // Un feu au bord d'une rue droite : la voie libre sur 36 m avant lui
+    // (largeur d'une voiture) et 14 m après.
+    const libre = (o: Objet, cap: number) => {
+      const fx = Math.sin(cap),
+        fz = Math.cos(cap);
+      for (let s = -36; s < 14; s += 0.5) {
+        if (Math.abs(s) < 1.2) continue;
+        for (const l of [-1.1, 0, 1.1])
+          if (jeu.grid.blocked(o.x + fx * s + fz * l, o.z + fz * s - fx * l)) return false;
+      }
+      return true;
+    };
+    const feux = jeu.world.furniture.items.signal
+      .filter((o) => !o.down)
+      .sort((a, b) => Math.hypot(a.x - pl.x, a.z - pl.z) - Math.hypot(b.x - pl.x, b.z - pl.z));
+    const choix: { o: Objet; cap: number }[] = [];
+    for (const o of feux.slice(0, 120)) {
+      for (let k = 0; k < 32 && choix.length < 2; k++) {
+        const cap = (k / 32) * Math.PI * 2;
+        if (libre(o, cap) && !choix.some((c) => c.o === o)) {
+          choix.push({ o, cap });
+          break;
+        }
+      }
+      if (choix.length === 2) break;
+    }
+    if (choix.length < 2) return null;
+    const lancer = (c: { o: Objet; cap: number }, recul: number) => {
+      const fx = Math.sin(c.cap),
+        fz = Math.cos(c.cap);
+      if (pl.vehicle) pl.exitVehicle();
+      for (const v of [...jeu.vehicles])
+        if (!v.isBoat && Math.hypot(v.x - c.o.x, v.z - c.o.z) < 50) jeu.removeVehicle(v);
+      const v = new Modele("berline", c.o.x - fx * recul, c.o.z - fz * recul, c.cap);
+      jeu.addVehicle(v);
+      pl.x = v.x;
+      pl.z = v.z;
+      pl.enterVehicle(v);
+      for (let i = 0; i < 300 && v.driver !== "player"; i++) jeu.update(1 / 30);
+      return v;
+    };
+    // Lancée à plus de 50 km/h : le feu tombe, la voiture passe.
+    const c1 = choix[0]!;
+    const v1 = lancer(c1, 34);
+    jeu.input.down.add("KeyW");
+    let avant = 0,
+      apres = -1,
+      t = -1;
+    for (let i = 0; i < 360; i++) {
+      jeu.update(1 / 60);
+      if (!c1.o.down) avant = v1.speed * 3.6;
+      else if (t < 0) t = i;
+      // (l'ancien jeu : le feu ne tombe jamais, la voiture s'écrase dessus)
+      if (t < 0 && Math.hypot(v1.x - c1.o.x, v1.z - c1.o.z) < 1) t = i;
+      if (t >= 0 && i === t + 30) {
+        apres = v1.speed * 3.6;
+        break;
+      }
+    }
+    jeu.input.down.clear();
+    const vite = { tombe: !!c1.o.down, avant, apres, ejecte: pl.vehicle !== v1 };
+    for (let i = 0; i < 120; i++) jeu.update(1 / 30);
+    // Au pas, à quelques mètres : il tient, la voiture s'arrête contre lui.
+    const c2 = choix[1]!;
+    const v2 = lancer(c2, 6.5);
+    jeu.input.down.add("KeyW");
+    let pointe = 0;
+    for (let i = 0; i < 150; i++) {
+      jeu.update(1 / 60);
+      pointe = Math.max(pointe, v2.speed * 3.6);
+    }
+    jeu.input.down.clear();
+    const avance = Math.hypot(v2.x - c2.o.x, v2.z - c2.o.z);
+    return { vite, lent: { tombe: !!c2.o.down, pointe, distance: avance } };
+  });
+  expect(essai).not.toBeNull();
+  expect(essai!.vite.tombe).toBe(true);
+  expect(essai!.vite.avant).toBeGreaterThan(50);
+  expect(essai!.vite.apres).toBeGreaterThan(essai!.vite.avant * 0.6);
+  expect(essai!.vite.ejecte).toBe(false);
+  expect(essai!.lent.tombe).toBe(false);
+  expect(essai!.lent.distance).toBeGreaterThan(2);
+});
+
 // Régression du 6 décembre 2026 : le jeu gelait au bout d'une minute. Le moteur physique libérait
 // les réglages partagés des corps qui tombent dès que le premier était relâché ; le suivant lisait
 // de la mémoire libérée et le moteur mourait, arrêtant la boucle du jeu. On joue ici une minute de
