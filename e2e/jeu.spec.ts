@@ -604,6 +604,105 @@ test("sur une pente, une voiture sans frein dévale et un vélo monte au pas", a
   expect(essai.veloKmh).toBeLessThan(16);
 });
 
+test("un hélicoptère abattu part en vrille, s'écrase au vrai niveau du toit et reste en épave", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Chute = {
+      phase: string;
+      y: number;
+      wMax?: number;
+      landY?: number;
+      landFloor?: number;
+      jb: unknown;
+      exploded?: boolean;
+      gone?: boolean;
+    };
+    type Helico = { x: number; y: number; z: number; vx: number; vz: number };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      player: { x: number; z: number };
+      bodies: { ready: boolean; broken?: boolean };
+      police: {
+        heli: Helico | null;
+        heliCd: number;
+        setWanted(n: number, x: number, z: number): void;
+        heliHit(dmg: number, from: string): void;
+      };
+      heliCrash: { list: Chute[]; pieces: unknown[] };
+      world: { roofTops: { top(x: number, z: number): number } };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    // Abattu à (x, z, y) : la chute, suivie jusqu'à l'épave.
+    const abattre = async (x: number, z: number, y: number) => {
+      jeu.police.heliCd = 0;
+      jeu.police.setWanted(4, jeu.player.x, jeu.player.z);
+      for (let i = 0; i < 120 && !jeu.police.heli; i++) jeu.update(1 / 30);
+      const h = jeu.police.heli!;
+      h.x = x;
+      h.z = z;
+      h.y = y;
+      h.vx = h.vz = 0;
+      jeu.police.heliHit(99999, "player");
+      const c = jeu.heliCrash.list[jeu.heliCrash.list.length - 1];
+      let tombe = 0;
+      for (let i = 0; i < 600 && c.phase === "fall"; i++) {
+        jeu.update(1 / 30);
+        tombe = (i + 1) / 30;
+        if (i % 10 === 0) await pause();
+      }
+      const physique = !!c.jb;
+      for (let i = 0; i < 240 && !c.exploded; i++) jeu.update(1 / 30);
+      for (let i = 0; i < 60; i++) jeu.update(1 / 30);
+      return {
+        tombe,
+        vrille: c.wMax ?? 0,
+        posee: c.landY ?? -1,
+        sol: c.landFloor ?? -1,
+        physique,
+        explose: !!c.exploded,
+        reste: !c.gone,
+        couchee: c.y,
+        pales: jeu.heliCrash.pieces.length,
+      };
+    };
+    // Au-dessus d'une rue de la Presqu'île, puis du milieu d'un toit plat (28 m, plus de 18 m
+    // de toit tout autour : la vrille le déporte d'un à deux mètres).
+    jeu.player.x = 200;
+    jeu.player.z = -104.4;
+    const rue = await abattre(150, -104.4, 40);
+    const toit = await abattre(144, -72, 55);
+    return { rue, toit, hautToit: jeu.world.roofTops.top(144, -72) };
+  });
+  // Il part en vrille, tombe en quelques secondes et finit en épave physique qui explose.
+  expect(essai.rue.vrille).toBeGreaterThan(2);
+  expect(essai.rue.tombe).toBeGreaterThan(2.5);
+  expect(essai.rue.tombe).toBeLessThan(12);
+  expect(essai.rue.sol).toBe(0);
+  expect(essai.rue.physique).toBe(true);
+  expect(essai.rue.explose).toBe(true);
+  expect(essai.rue.reste).toBe(true);
+  expect(essai.rue.couchee).toBeLessThan(3);
+  expect(essai.rue.pales).toBeGreaterThanOrEqual(4);
+  // Sur un toit : posé à la vraie hauteur de l'immeuble, pas à une hauteur unique.
+  expect(essai.hautToit).toBeGreaterThan(15);
+  expect(essai.toit.sol).toBeGreaterThan(15);
+  expect(Math.abs(essai.toit.sol - essai.hautToit)).toBeLessThan(4);
+  expect(essai.toit.posee).toBeGreaterThan(essai.toit.sol - 1.5);
+});
+
 test("un feu tricolore cède sous une voiture lancée et l'arrête au pas", async ({ page }) => {
   test.setTimeout(180_000);
   await page.goto(CHEMIN_JEU);
