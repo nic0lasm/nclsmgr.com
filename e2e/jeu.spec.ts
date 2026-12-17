@@ -522,6 +522,123 @@ test("une voiture lancée dans un mur se plie à l'avant", async ({ page }) => {
   if (essai.ejecte) expect(essai.perce).toBe(true);
 });
 
+// Tôle pliée (17 décembre 2026). Une voiture écrasée touche le monde avec sa carrosserie pliée,
+// plus avec la boîte d'une voiture neuve : lancée à 75 km/h dans le même mur, la berline vient y
+// poser son avant plié (il restait 40 à 50 cm d'air entre la tôle et le mur). La bordure prise de
+// face juste avant ne la fait plus décoller (elle partait à 3 à 4 m/s vers le haut, le mur la
+// relançait et elle se cabrait jusqu'à la verticale ou finissait sur le toit) : elle reste sur ses
+// roues tout du long.
+test("une voiture écrasée contre un mur y pose son avant plié et reste sur ses roues", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Maille = {
+      isMesh?: boolean;
+      isInstancedMesh?: boolean;
+      visible: boolean;
+      geometry?: { attributes: { position?: { array: ArrayLike<number> } } };
+      matrixWorld: { elements: number[] };
+    };
+    type Voiture = {
+      x: number;
+      z: number;
+      speed: number;
+      upY?: number;
+      halfW: number;
+      isBoat?: boolean;
+      driver?: unknown;
+      crushF?: { d: number } | null;
+      mesh: { updateMatrixWorld(f: boolean): void; traverse(f: (o: Maille) => void): void };
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      removeVehicle(v: Voiture): void;
+      input: { down: Set<string> };
+      vehicles: Voiture[];
+      player: { x: number; z: number; enterVehicle(v: Voiture): void };
+      bodies: { ready: boolean; broken?: boolean };
+      world: { grid: { blocked(x: number, z: number): boolean } };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    // La même rue droite vers l'ouest : une bordure, puis un immeuble vers x = 1.
+    const X = 95,
+      Z = -104.4;
+    for (const v of [...jeu.vehicles])
+      if (!v.isBoat && Math.abs(v.z - Z) < 7 && v.x < X + 10 && v.x > -5) jeu.removeVehicle(v);
+    const v = new Modele("berline", X, Z, (3 * Math.PI) / 2);
+    jeu.addVehicle(v);
+    jeu.player.x = X;
+    jeu.player.z = Z - 1.5;
+    jeu.player.enterVehicle(v);
+    for (let i = 0; i < 300 && v.driver !== "player"; i++) jeu.update(1 / 30);
+    let kmh = 0,
+      hautMin = 1;
+    for (let i = 0; i < 450 && !(kmh > 70 && v.speed < 2.5); i++) {
+      if (v.speed * 3.6 > 75) jeu.input.down.delete("KeyW");
+      else jeu.input.down.add("KeyW");
+      jeu.update(1 / 30);
+      kmh = Math.max(kmh, v.speed * 3.6);
+      hautMin = Math.min(hautMin, v.upY ?? 1);
+      if (i % 8 === 0) await pause();
+    }
+    jeu.input.down.clear();
+    for (let j = 0; j < 90; j++) {
+      jeu.update(1 / 30);
+      hautMin = Math.min(hautMin, v.upY ?? 1);
+    }
+    // L'avant visible : le point le plus à l'ouest de la tôle ou des pneus (pliée de 60 cm,
+    // la caisse recule derrière la roue avant, qui touche le mur la première), sur toute la
+    // largeur.
+    let avant = 1e9;
+    v.mesh.updateMatrixWorld(true);
+    v.mesh.traverse((o) => {
+      const pos = o.geometry?.attributes.position;
+      if (!o.isMesh || o.isInstancedMesh || !o.visible || !pos) return;
+      const a = pos.array,
+        e = o.matrixWorld.elements;
+      for (let k = 0; k < a.length; k += 3) {
+        const y = e[1] * a[k] + e[5] * a[k + 1] + e[9] * a[k + 2] + e[13];
+        if (y < 0.1 || y > 0.9) continue;
+        const z = e[2] * a[k] + e[6] * a[k + 1] + e[10] * a[k + 2] + e[14];
+        if (Math.abs(z - v.z) > v.halfW) continue;
+        avant = Math.min(avant, e[0] * a[k] + e[4] * a[k + 1] + e[8] * a[k + 2] + e[12]);
+      }
+    });
+    let mur = -1e9;
+    for (let x = v.x; x > v.x - 12; x -= 0.02)
+      if (jeu.world.grid.blocked(x, v.z)) {
+        mur = x;
+        break;
+      }
+    return { kmh, pli: v.crushF ? v.crushF.d : 0, air: avant - mur, hautMin, haut: v.upY ?? 1 };
+  });
+  expect(essai.kmh).toBeGreaterThan(70);
+  expect(essai.pli).toBeGreaterThan(0.3);
+  // (le mur lu sur la grille à 2 cm près, la tôle froissée inégale)
+  expect(essai.air).toBeLessThan(0.2);
+  expect(essai.hautMin).toBeGreaterThan(0.75);
+  expect(essai.haut).toBeGreaterThan(0.95);
+});
+
 // Roues arrachées (16 décembre 2026). Un choc violent sur un coin arrache la roue : elle part
 // avec la vitesse de la voiture, roule seule et finit couchée sur la chaussée ; la voiture reste
 // sur son disque de frein, son coin s'affaisse et le disque frotte en étincelles ; le garage
