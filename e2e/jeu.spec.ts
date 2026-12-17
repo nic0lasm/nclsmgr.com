@@ -2640,6 +2640,157 @@ test("un motard renversé se relève et repart, un cycliste passe par-dessus une
   expect(essai.porte.arrachee || (essai.porte.angle ?? 1) < 0.5, JSON.stringify(essai)).toBe(true);
 });
 
+// Pare-chocs (17 décembre 2026). Un choc franc sur l'avant ou l'arrière fait sauter les agrafes du
+// coin touché ; plus fort, le pare-chocs pend de l'autre coin, son bout sur la chaussée. En roulant
+// il traîne en étincelles, s'use et finit arraché : il reste sur la route comme une pièce du moteur
+// physique, qu'on peut ramasser. Derrière, la poutre. Le garage le remet. La berline est lancée à
+// près de 70 km/h dans l'immeuble qui ferme la rue droite ; si le choc ne l'a laissé que décroché
+// (le hasard du choc), il est mis à pendre comme un second choc l'aurait fait ; arraché d'un coup,
+// le garage le remet d'abord.
+test("un pare-chocs arraché pend, racle la route en étincelles et reste sur la chaussée", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Point = { x: number; y: number; z: number };
+    type PareChocs = {
+      e: number;
+      state: number;
+      a: number;
+      pivot: unknown;
+      panel?: { it: { kind: string }; piece: { position: Point } | null } | null;
+    };
+    type Voiture = {
+      x: number;
+      z: number;
+      speed: number;
+      health: number;
+      forwardSpeed: number;
+      isBoat?: boolean;
+      driver?: unknown;
+      stalled?: boolean;
+      bumpDrag: unknown;
+      bumpers: PareChocs[];
+      parts: unknown[];
+      loosenBumper(b: PareChocs, h: number, pend: boolean): void;
+      tearBumper(b: PareChocs, elan: number): boolean;
+      repairBody(): void;
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      removeVehicle(v: Voiture): void;
+      input: { down: Set<string> };
+      vehicles: Voiture[];
+      player: { x: number; z: number; enterVehicle(v: Voiture): void };
+      bodies: { ready: boolean; broken?: boolean };
+      effects: { rimPts?: { visible: boolean } };
+      grid: { blocked(x: number, z: number): boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    // La rue droite vers l'ouest que ferme un immeuble vers x = 0,75.
+    const X = 95,
+      Z = -104.4;
+    for (const v of [...jeu.vehicles])
+      if (!v.isBoat && Math.abs(v.z - Z) < 7 && v.x < X + 10 && v.x > -5) jeu.removeVehicle(v);
+    const v = new Modele("berline", X, Z, (3 * Math.PI) / 2);
+    jeu.addVehicle(v);
+    jeu.player.x = X;
+    jeu.player.z = Z - 1.5;
+    jeu.player.enterVehicle(v);
+    for (let i = 0; i < 300 && v.driver !== "player"; i++) jeu.update(1 / 30);
+    const avant = v.bumpers.find((b) => b.e > 0)!;
+    const pieces = v.parts.length;
+    let kmh = 0;
+    for (let i = 0; i < 450 && !(kmh > 50 && v.speed < 2.5); i++) {
+      if (v.speed * 3.6 < 68) jeu.input.down.add("KeyW");
+      else jeu.input.down.delete("KeyW");
+      jeu.update(1 / 30);
+      kmh = Math.max(kmh, v.speed * 3.6);
+      if (i % 8 === 0) await pause();
+    }
+    jeu.input.down.clear();
+    const choc = avant.state;
+    // (arraché d'un coup par le choc : le garage le remet, puis il est mis à pendre)
+    if (avant.state === 3) v.repairBody();
+    if (avant.state < 2) v.loosenBumper(avant, 1, true);
+    for (let j = 0; j < 60; j++) jeu.update(1 / 30);
+    const penche = avant.a;
+    const pendant = v.parts.length;
+    // Marche arrière : le bout pendant traîne sur la chaussée.
+    v.stalled = false;
+    v.health = Math.max(v.health, 400);
+    let traine = 0,
+      etincelles = 0;
+    // (au pas de course en arrière : 30 km/h au plus, la rue derrière est longue)
+    for (let j = 0; j < 150 && avant.state === 2; j++) {
+      if (v.forwardSpeed > -8) jeu.input.down.add("KeyS");
+      else jeu.input.down.delete("KeyS");
+      jeu.update(1 / 30);
+      if (v.bumpDrag) traine++;
+      if (jeu.effects.rimPts && jeu.effects.rimPts.visible) etincelles++;
+      if (j % 8 === 0) await pause();
+    }
+    jeu.input.down.clear();
+    if (avant.state !== 3) v.tearBumper(avant, 1.5);
+    for (let j = 0; j < 150; j++) {
+      jeu.update(1 / 30);
+      if (j % 8 === 0) await pause();
+    }
+    const p = avant.panel;
+    const piece = p && p.piece ? p.piece.position : null;
+    const resultat = {
+      kmh,
+      choc,
+      penche,
+      traine,
+      etincelles,
+      arrache: avant.state === 3,
+      sorte: p ? p.it.kind : null,
+      hauteur: piece ? piece.y : 99,
+      dansUnMur: piece ? jeu.grid.blocked(piece.x, piece.z) : true,
+      moins: pendant > pieces && v.parts.length < pendant,
+      repare: false,
+    };
+    v.repairBody();
+    resultat.repare = avant.state === 0 && v.parts.length === pieces && !avant.pivot;
+    return resultat;
+  });
+  expect(essai.kmh).toBeGreaterThan(60);
+  // Un choc franc à près de 70 km/h décroche au moins le pare-chocs avant.
+  expect(essai.choc, JSON.stringify(essai)).toBeGreaterThanOrEqual(1);
+  // Pendant, son bout libre descend jusqu'à la chaussée (une dizaine de degrés).
+  expect(essai.penche, JSON.stringify(essai)).toBeGreaterThan(0.06);
+  // En marche arrière, il racle la route en étincelles.
+  expect(essai.traine, JSON.stringify(essai)).toBeGreaterThan(10);
+  expect(essai.etincelles).toBeGreaterThan(5);
+  // Arraché, c'est une pièce posée sur la chaussée, hors des murs, qui a quitté la voiture.
+  expect(essai.arrache).toBe(true);
+  expect(essai.sorte).toBe("bumper");
+  expect(essai.hauteur, JSON.stringify(essai)).toBeLessThan(0.45);
+  expect(essai.dansUnMur).toBe(false);
+  expect(essai.moins).toBe(true);
+  // Le garage le remet en place.
+  expect(essai.repare).toBe(true);
+});
+
 // Régression du 6 décembre 2026 : le jeu gelait au bout d'une minute. Le moteur physique libérait
 // les réglages partagés des corps qui tombent dès que le premier était relâché ; le suivant lisait
 // de la mémoire libérée et le moteur mourait, arrêtant la boucle du jeu. On joue ici une minute de
