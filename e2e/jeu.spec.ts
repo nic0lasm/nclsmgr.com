@@ -490,12 +490,16 @@ test("une voiture lancée dans un mur se plie à l'avant", async ({ page }) => {
     jeu.input.down.add("KeyW");
     let kmh = 0,
       xChoc = 0,
-      i = 0;
-    // (jusqu'à l'arrêt contre le mur : un réverbère plié en route compte aussi)
+      i = 0,
+      cale = false;
+    // (jusqu'à l'arrêt contre le mur : un réverbère plié en route compte aussi.
+    // Z tenu après le choc lance le démarreur, qui peut faire repartir le
+    // moteur avant l'arrêt : le calage se relève à chaque pas.)
     for (; i < 450 && !(kmh > 50 && v.speed < 2.5); i++) {
       jeu.update(1 / 30);
       kmh = Math.max(kmh, v.speed * 3.6);
       xChoc = v.x;
+      cale = cale || !!v.stalled;
     }
     jeu.input.down.clear();
     for (let j = 0; j < 90; j++) jeu.update(1 / 30);
@@ -506,7 +510,7 @@ test("une voiture lancée dans un mur se plie à l'avant", async ({ page }) => {
       abimee: v.health < sante - 200,
       ejecte: jeu.player.vehicle !== v,
       perce: !!v.screenGone,
-      cale: !!v.stalled,
+      cale: cale || !!v.stalled,
     };
   });
   expect(essai.kmh).toBeGreaterThan(70);
