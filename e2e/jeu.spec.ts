@@ -1123,6 +1123,219 @@ test("une voiture saute sur la bordure du trottoir et une moto qui la prend en b
   expect(essai.deFace).toBeGreaterThan(-96);
 });
 
+// Les tonneaux sur la bordure (17 décembre 2026). Une voiture jetée de travers contre une
+// bordure montait sur le trottoir sur ses quatre roues, même à 70 km/h : les roues du moteur
+// physique ne voyaient qu'une marche à gravir. La pierre arrête maintenant les pneus qui
+// glissent de côté, la caisse continue : à 25 km/h de travers deux roues se lèvent et
+// retombent, à 50 km/h la voiture bascule sur le flanc ou sur le toit. Le héros ne sort plus
+// par une portière qui touche la route : il casse la vitre et sort en rampant (ou par la vitre
+// du dessus si la voiture est sur le flanc), puis se relève dans la rue.
+test("une voiture qui glisse de travers contre une bordure bascule, et le héros sort par la fenêtre", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Voiture = {
+      x: number;
+      y?: number;
+      z: number;
+      vx: number;
+      vz: number;
+      speed: number;
+      upY: number;
+      halfW: number;
+      isBoat?: boolean;
+      dyn?: { vel: { set(x: number, y: number, z: number): void } } | null;
+      contains(x: number, z: number, m: number): boolean;
+    };
+    type Vec = { Set(x: number, y: number, z: number): void };
+    type Quat = { Set(x: number, y: number, z: number, w: number): void };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      removeVehicle(v: Voiture): void;
+      vehicles: Voiture[];
+      player: {
+        x: number;
+        z: number;
+        vehicle: Voiture | null;
+        rag: unknown;
+        getup?: unknown;
+        escape?: { kind: string } | null;
+        prone?: unknown;
+        dead?: boolean;
+        enterVehicle(v: Voiture): void;
+        exitVehicle(force?: boolean): void;
+      };
+      bodies: {
+        ready: boolean;
+        broken?: boolean;
+        dyn: {
+          cars: Map<Voiture, { id: unknown }>;
+          world: {
+            tmpR: Vec;
+            tmpQ: Quat;
+            bi: { SetPositionAndRotation(id: unknown, p: Vec, q: Quat, activer: number): void };
+          };
+        };
+      };
+      peds: { list: { x: number; z: number; inVehicle?: unknown }[] };
+      kerbs: { ready(): boolean; segs: Float32Array };
+      grid: { blocked(x: number, z: number): boolean; reachable?(x: number, z: number): boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    // Une bordure droite d'au moins 16 m près du départ (relevé de la Métropole), la chaussée
+    // libre sur 14 m devant elle et le trottoir libre sur 4 m derrière.
+    jeu.kerbs.ready();
+    const S = jeu.kerbs.segs;
+    let o = -1,
+      best = 1e9;
+    for (let i = 0; i < S.length / 8; i++) {
+      const j = i * 8;
+      if (S[j + 6] < 16) continue;
+      const cx = (S[j] + S[j + 2]) / 2,
+        cz = (S[j + 1] + S[j + 3]) / 2;
+      const d = Math.hypot(cx - jeu.player.x, cz - jeu.player.z);
+      if (d >= best) continue;
+      const tx = (S[j + 2] - S[j]) / S[j + 6],
+        tz = (S[j + 3] - S[j + 1]) / S[j + 6];
+      let libre = true;
+      for (let a = -14; a <= 4 && libre; a += 0.5)
+        for (let b = -6; b <= 6 && libre; b += 1.5)
+          if (jeu.grid.blocked(cx + S[j + 4] * a + tx * b, cz + S[j + 5] * a + tz * b))
+            libre = false;
+      if (libre) {
+        best = d;
+        o = j;
+      }
+    }
+    const L = S[o + 6],
+      ex = (S[o + 2] - S[o]) / L,
+      ez = (S[o + 3] - S[o + 1]) / L,
+      nx = S[o + 4],
+      nz = S[o + 5];
+    const mx = (S[o] + S[o + 2]) / 2,
+      mz = (S[o + 1] + S[o + 3]) / 2;
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    const pl = jeu.player;
+    let mien: Voiture | null = null;
+    const degager = () => {
+      for (const v of [...jeu.vehicles])
+        if (v !== mien && !v.isBoat && Math.hypot(v.x - mx, v.z - mz) < 35) jeu.removeVehicle(v);
+      for (const p of jeu.peds.list)
+        if (!p.inVehicle && Math.hypot(p.x - mx, p.z - mz) < 30) p.x += 90;
+    };
+    // La berline à 1,3 m de la bordure, dans l'axe de la rue, lancée de travers vers elle.
+    const lancer = (travers: number) => {
+      if (pl.vehicle) pl.exitVehicle(true);
+      for (let i = 0; i < 300 && (pl.rag || pl.getup || pl.escape || pl.prone); i++)
+        jeu.update(1 / 30);
+      if (mien) jeu.removeVehicle(mien);
+      mien = null;
+      degager();
+      const x = mx - nx * 1.3,
+        z = mz - nz * 1.3;
+      const v = new Modele("berline", x, z, Math.atan2(ex, ez));
+      mien = v;
+      jeu.addVehicle(v);
+      pl.x = x;
+      pl.z = z;
+      pl.enterVehicle(v);
+      for (let i = 0; i < 10; i++) {
+        degager();
+        jeu.update(1 / 30);
+      }
+      const vx = (nx * travers + ex * 20) / 3.6,
+        vz = (nz * travers + ez * 20) / 3.6;
+      v.vx = vx;
+      v.vz = vz;
+      if (v.dyn) v.dyn.vel.set(vx, 0, vz);
+      let bas = 1,
+        haut = 0;
+      for (let i = 0; i < 105; i++) {
+        degager();
+        jeu.update(1 / 30);
+        bas = Math.min(bas, v.upY ?? 1);
+        haut = Math.max(haut, v.y ?? 0);
+      }
+      return { v, bas, haut, fin: v.upY ?? 1, moteur: !!v.dyn };
+    };
+    // 25 km/h de travers : elle se soulève et retombe sur ses roues.
+    const doux = lancer(25);
+    const lent = { moteur: doux.moteur, bas: doux.bas, haut: doux.haut, fin: doux.fin };
+    // 50 km/h de travers : elle bascule.
+    const fort = lancer(50);
+    const v = fort.v;
+    const vite = { moteur: fort.moteur, bas: fort.bas, fin: fort.fin };
+    for (let i = 0; i < 120 && v.speed > 0.8; i++) {
+      degager();
+      jeu.update(1 / 30);
+    }
+    // (retombée sur ses roues après un tour complet : posée sur le toit pour la sortie)
+    const D = jeu.bodies.dyn,
+      r = D.cars.get(v);
+    if (!(v.upY < 0.55) && r) {
+      const h = Math.atan2(ex, ez);
+      D.world.tmpR.Set(v.x, 1.7, v.z);
+      D.world.tmpQ.Set(Math.sin(h / 2), 0, Math.cos(h / 2), 0);
+      D.world.bi.SetPositionAndRotation(r.id, D.world.tmpR, D.world.tmpQ, 0);
+      for (let i = 0; i < 60; i++) jeu.update(1 / 30);
+    }
+    // Le héros sort : par la fenêtre, en rampant ou par le dessus, puis debout dans la rue.
+    pl.exitVehicle();
+    const facon = pl.escape ? pl.escape.kind : null;
+    const dehors = pl.vehicle === null;
+    let duree = 0;
+    for (let i = 0; i < 240 && (pl.escape || pl.prone); i++) {
+      jeu.update(1 / 30);
+      duree = (i + 1) / 30;
+    }
+    const sortie = {
+      facon,
+      dehors,
+      duree,
+      debout: !pl.escape && !pl.prone && !pl.rag && !pl.dead,
+      horsVoiture: !v.contains(pl.x, pl.z, 0),
+      ecart: Math.hypot(pl.x - v.x, pl.z - v.z) - v.halfW,
+      libre: !jeu.grid.blocked(pl.x, pl.z),
+      rue: jeu.grid.reachable ? jeu.grid.reachable(pl.x, pl.z) : true,
+    };
+    return { lent, vite, sortie };
+  });
+  const msg = JSON.stringify(essai);
+  // À 25 km/h : un coup de bordure, la caisse penche à peine et reste sur ses roues.
+  expect(essai.lent.moteur).toBe(true);
+  expect(essai.lent.bas, msg).toBeGreaterThan(0.7);
+  expect(essai.lent.fin, msg).toBeGreaterThan(0.9);
+  // À 50 km/h : sur le flanc ou plus loin.
+  expect(essai.vite.bas, msg).toBeLessThan(0.3);
+  // Par la fenêtre, puis debout dans la rue, hors de la carcasse.
+  expect(["roof", "side"]).toContain(essai.sortie.facon);
+  expect(essai.sortie.dehors).toBe(true);
+  expect(essai.sortie.duree, msg).toBeGreaterThan(1);
+  expect(essai.sortie.debout, msg).toBe(true);
+  expect(essai.sortie.horsVoiture, msg).toBe(true);
+  expect(essai.sortie.ecart, msg).toBeGreaterThan(0.3);
+  expect(essai.sortie.libre, msg).toBe(true);
+  expect(essai.sortie.rue, msg).toBe(true);
+});
+
 // Les pentes (16 décembre 2026). Le sol du moteur physique est plat, la ville est dessinée
 // pliée sur le relief : rien ne pesait sur les pentes de la Croix-Rousse. Sur une rue à 11 %,
 // une berline sans frein à main dévale seule, un vélo monte au pas, et la même voiture,
