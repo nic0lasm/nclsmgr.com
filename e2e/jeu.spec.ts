@@ -2451,6 +2451,194 @@ test("une portière arrachée renverse un passant, un capot soufflé vole haut e
   expect(essai.posees).toBe(essai.envol);
 });
 
+// Deux-roues de la circulation (17 décembre 2026). Un scooter, une moto ou un vélo de la
+// circulation roule sur le même modèle penché que celui du héros et tombe pour de vrai : lancé
+// dans le flanc d'une voiture, le motard passe par-dessus le guidon, la moto se couche ; pas trop
+// blessé, il se relève, revient à sa moto, la relève et repart. Un cycliste qui arrive sur une
+// portière qui s'ouvre passe par-dessus, et la portière est rabattue ou arrachée. Avant, le
+// pilote restait assis sur sa selle quand ce n'était pas la voiture du héros qui le heurtait.
+test("un motard renversé se relève et repart, un cycliste passe par-dessus une portière", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Quat = { x: number; y: number; z: number; w: number };
+    type Pilote = {
+      x: number;
+      z: number;
+      health: number;
+      dead: boolean;
+      rag: unknown;
+      inVehicle: unknown;
+    };
+    type Porte = { s: number; front: boolean; hood: boolean; a: number };
+    type Engin = {
+      x: number;
+      z: number;
+      vx: number;
+      vz: number;
+      heading: number;
+      speed: number;
+      isBoat?: boolean;
+      parked?: boolean;
+      ai: unknown;
+      driver: Pilote | "player" | null;
+      lean?: number;
+      q?: Quat | null;
+      doors: Porte[];
+      torn?: unknown[];
+      physics(
+        dt: number,
+        c: { throttle: number; steer: number; handbrake: boolean },
+        grille: unknown,
+      ): number;
+      openDoor(cote: number, avant: boolean, tenue: number): unknown;
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Engin): void;
+      removeVehicle(v: Engin): void;
+      vehicles: Engin[];
+      grid: unknown;
+      player: { x: number; z: number };
+      bodies: { ready: boolean; broken?: boolean };
+      peds: { list: { x: number; z: number; inVehicle?: unknown }[] };
+      traffic: { spawnTraffic(x: number, z: number, type: string): Engin | null };
+      spills: { n: Record<string, number> };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Engin;
+    // La rue droite vers l'ouest de l'essai de la moto, gardée vide.
+    const X = 231.5,
+      Z = -104.4,
+      CAP = (3 * Math.PI) / 2;
+    jeu.player.x = X - 20;
+    jeu.player.z = Z + 6;
+    const garder = new Set<Engin>();
+    const degager = () => {
+      for (const v of [...jeu.vehicles])
+        if (!v.isBoat && !garder.has(v) && Math.abs(v.z - Z) < 9 && v.x < X + 10 && v.x > X - 120)
+          jeu.removeVehicle(v);
+      for (const p of jeu.peds.list)
+        if (!p.inVehicle && Math.abs(p.z - Z) < 7 && p.x < X + 10 && p.x > X - 120) p.z += 30;
+    };
+    const debout = (q?: Quat | null) => (q ? 1 - 2 * (q.x * q.x + q.z * q.z) : 1);
+    // Un engin de la circulation, conduit par l'essai (son pilote reste en selle).
+    const lancer = (type: string, vitesse: number) => {
+      degager();
+      const m = jeu.traffic.spawnTraffic(X, Z, type)!;
+      garder.add(m);
+      m.ai = null;
+      m.x = X;
+      m.z = Z;
+      m.heading = CAP;
+      m.vx = -vitesse;
+      m.vz = 0;
+      return m;
+    };
+    const rouler = (
+      m: Engin,
+      pilote: Pilote,
+      n: number,
+      gaz: number,
+      chaque?: (i: number) => void,
+    ) => {
+      for (let i = 0; i < n; i++) {
+        degager();
+        if (chaque) chaque(i);
+        // (gaz : la vitesse tenue, en m/s)
+        if (m.driver === pilote)
+          m.physics(
+            1 / 30,
+            { throttle: m.speed < gaz ? 0.6 : 0, steer: 0, handbrake: false },
+            jeu.grid,
+          );
+        jeu.update(1 / 30);
+      }
+    };
+    // 1. Une moto à 30 km/h dans le flanc d'une berline arrêtée en travers, 30 m plus loin.
+    const moto = lancer("moto", 8.5);
+    const motard = moto.driver as Pilote;
+    const berline = new Modele("berline", X - 30, Z, 0);
+    garder.add(berline);
+    jeu.addVehicle(berline);
+    let tombe = false,
+      couchee = false;
+    rouler(moto, motard, 150, 8.5, () => {
+      if (moto.driver !== motard) tombe = true;
+      if (tombe && (debout(moto.q) < 0.5 || Math.abs(moto.lean ?? 0) > 1)) couchee = true;
+    });
+    const auSol = { tombe, couchee, pv: Math.round(motard.health), mort: motard.dead };
+    // Il se relève, va à sa moto, la relève et repart (au plus 30 s).
+    garder.delete(berline);
+    jeu.removeVehicle(berline);
+    let remonte = -1;
+    for (let i = 0; i < 900 && remonte < 0; i++) {
+      jeu.update(1 / 30);
+      if (moto.driver === motard) remonte = i / 30;
+    }
+    const x0 = moto.x,
+      z0 = moto.z;
+    for (let i = 0; i < 300; i++) jeu.update(1 / 30);
+    const repart = Math.hypot(moto.x - x0, moto.z - z0);
+    garder.delete(moto);
+    // 2. Un vélo à 25 km/h le long d'une berline garée dont la portière s'ouvre devant lui.
+    const velo = lancer("velo", 7);
+    const cycliste = velo.driver as Pilote;
+    const garee = new Modele("berline", X - 25, Z - 1.9, CAP);
+    garee.parked = true;
+    garder.add(garee);
+    jeu.addVehicle(garee);
+    const portes0 = garee.doors.length;
+    let ouverte = false;
+    rouler(velo, cycliste, 120, 7, () => {
+      // (la portière du conducteur, côté rue, quand le vélo arrive à 6 m)
+      if (!ouverte && velo.x < garee.x + 6) ouverte = !!garee.openDoor(1, true, 3);
+    });
+    const porte = garee.doors.find((d) => !d.hood && d.s === 1 && d.front);
+    return {
+      auSol,
+      remonte,
+      repart,
+      ouverte,
+      cycliste: {
+        tombe: velo.driver !== cycliste,
+        rag: !!cycliste.rag,
+        pv: Math.round(cycliste.health),
+      },
+      porte: { arrachee: garee.doors.length < portes0, angle: porte ? porte.a : null },
+      chutes: jeu.spills.n,
+    };
+  });
+  // Le motard est désarçonné et la moto finit couchée sur le flanc.
+  expect(essai.auSol.tombe, JSON.stringify(essai)).toBe(true);
+  expect(essai.auSol.couchee, JSON.stringify(essai)).toBe(true);
+  expect(essai.auSol.mort).toBe(false);
+  // Il remonte dessus en moins de 30 s et repart.
+  expect(essai.remonte, JSON.stringify(essai)).toBeGreaterThan(0);
+  expect(essai.repart).toBeGreaterThan(3);
+  // Le cycliste passe par-dessus la portière, qui est rabattue (presque fermée) ou arrachée.
+  expect(essai.ouverte).toBe(true);
+  expect(essai.cycliste.tombe, JSON.stringify(essai)).toBe(true);
+  expect(essai.porte.arrachee || (essai.porte.angle ?? 1) < 0.5, JSON.stringify(essai)).toBe(true);
+});
+
 // Régression du 6 décembre 2026 : le jeu gelait au bout d'une minute. Le moteur physique libérait
 // les réglages partagés des corps qui tombent dès que le premier était relâché ; le suivant lisait
 // de la mémoire libérée et le moteur mourait, arrêtant la boucle du jeu. On joue ici une minute de
