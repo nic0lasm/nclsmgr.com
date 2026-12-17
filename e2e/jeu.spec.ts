@@ -818,6 +818,166 @@ test("une voiture qui fait des tonneaux s'écrase le toit, glisse en étincelles
   expect(essai.feu).toBeGreaterThan(8);
 });
 
+// Les chocs de côté (16 décembre 2026). Un choc sur un flanc ne laissait qu'une petite bosse :
+// une voiture jetée de côté contre un platane à 60 km/h restait presque intacte et glissait le
+// long du tronc. Le flanc s'enfonce maintenant selon ce qui frappe : un tronc creuse un V
+// profond qui plie la caisse et la garde plantée sur l'arbre, moteur calé, les portières de ce
+// côté coincées (le héros sort par l'autre côté) ; le nez d'une autre voiture enfonce une bande.
+test("une voiture jetée de côté contre un arbre s'y enroule, portières coincées, et un choc en travers enfonce le flanc", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Porte = { s: number; front: boolean; hood: boolean; jammed?: boolean };
+    type Voiture = {
+      x: number;
+      z: number;
+      vx: number;
+      vz: number;
+      heading: number;
+      speed: number;
+      halfW: number;
+      isBoat?: boolean;
+      driver?: unknown;
+      stalled?: boolean;
+      doors: Porte[];
+      sideCrush: { I: Record<number, Float32Array> } | null;
+      sideHit: { kind: string } | null;
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      removeVehicle(v: Voiture): void;
+      vehicles: Voiture[];
+      grid: { blocked(x: number, z: number): boolean };
+      world: { trees: { x: number; z: number }[] };
+      player: {
+        x: number;
+        z: number;
+        vehicle: unknown;
+        enterVehicle(v: Voiture): void;
+        exitVehicle(force?: boolean): void;
+      };
+      bodies: {
+        ready: boolean;
+        broken?: boolean;
+        dyn: { cars: Map<Voiture, { vel: { set(x: number, y: number, z: number): void } }> };
+      };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    const pl = jeu.player;
+    // (une vitesse donnée d'un coup, sans que le moteur la compte comme un choc)
+    const lancer = (v: Voiture, vx: number, vz: number) => {
+      v.vx = vx;
+      v.vz = vz;
+      const r = jeu.bodies.dyn.cars.get(v);
+      if (r) r.vel.set(vx, 0, vz);
+    };
+    const vider = (x: number, z: number) => {
+      for (const v of [...jeu.vehicles])
+        if (!v.isBoat && v !== pl.vehicle && Math.hypot(v.x - x, v.z - z) < 40)
+          jeu.removeVehicle(v);
+    };
+    const maxi = (a: Float32Array | undefined) => (a ? Math.max(...a) : 0);
+    // 1. Un arbre seul avec 9 m de dégagé d'un côté ; la berline posée de flanc à 3 m, lancée
+    // de côté à 60 km/h.
+    let arbre: { x: number; z: number; a: number } | null = null;
+    for (const t of jeu.world.trees || []) {
+      if (Math.hypot(t.x - pl.x, t.z - pl.z) > 400 || !jeu.grid.blocked(t.x, t.z)) continue;
+      for (let h = 0; h < 8 && !arbre; h++) {
+        const a = (h / 8) * Math.PI * 2,
+          ux = Math.sin(a),
+          uz = Math.cos(a);
+        let libre = true;
+        for (let s = 1.4; s < 9 && libre; s += 0.5)
+          for (let l = -3; l <= 3; l += 0.5)
+            if (jeu.grid.blocked(t.x + ux * s + uz * l, t.z + uz * s - ux * l)) {
+              libre = false;
+              break;
+            }
+        if (libre) arbre = { x: t.x, z: t.z, a };
+      }
+      if (arbre) break;
+    }
+    if (!arbre) return { arbre: false };
+    vider(arbre.x, arbre.z);
+    const hd = arbre.a + Math.PI / 2,
+      lx = Math.cos(hd),
+      lz = -Math.sin(hd);
+    const v = new Modele("berline", 0, 0, hd);
+    v.x = arbre.x - lx * (v.halfW + 3.2);
+    v.z = arbre.z - lz * (v.halfW + 3.2);
+    jeu.addVehicle(v);
+    pl.x = v.x;
+    pl.z = v.z;
+    pl.enterVehicle(v);
+    for (let i = 0; i < 30; i++) jeu.update(1 / 60);
+    lancer(v, (lx * 60) / 3.6, (lz * 60) / 3.6);
+    for (let i = 0; i < 90; i++) jeu.update(1 / 60);
+    for (let i = 0; i < 60; i++) jeu.update(1 / 60);
+    const enfonce = maxi(v.sideCrush?.I[1]);
+    const genre = v.sideHit ? v.sideHit.kind : "";
+    const vitesseApres = v.speed;
+    const cale = !!v.stalled;
+    const coincees = v.doors.filter((d) => !d.hood && d.s === 1 && d.jammed).length;
+    pl.exitVehicle();
+    // (sorti du côté passager : à droite de la voiture, x local négatif)
+    const cote = (pl.x - v.x) * lx + (pl.z - v.z) * lz;
+    // 2. En travers : la berline du joueur à 70 km/h dans le flanc d'une voiture garée.
+    const X = 14.5,
+      Z0 = -372;
+    vider(X, Z0);
+    const cible = new Modele("berline", X, Z0, Math.PI / 2);
+    jeu.addVehicle(cible);
+    const w = new Modele("berline", X, Z0 - 12, 0);
+    jeu.addVehicle(w);
+    pl.x = w.x;
+    pl.z = w.z;
+    pl.enterVehicle(w);
+    for (let i = 0; i < 40; i++) jeu.update(1 / 60);
+    lancer(w, 0, 70 / 3.6);
+    for (let i = 0; i < 120; i++) jeu.update(1 / 60);
+    return {
+      arbre: true,
+      enfonce,
+      genre,
+      vitesseApres,
+      cale,
+      coincees,
+      cote,
+      travers: maxi(cible.sideCrush?.I[1]),
+      travGenre: cible.sideHit ? cible.sideHit.kind : "",
+    };
+  });
+  const info = JSON.stringify(essai);
+  expect(essai.arbre).toBe(true);
+  expect(essai.genre, info).toBe("post");
+  expect(essai.enfonce, info).toBeGreaterThan(0.4);
+  expect(essai.vitesseApres, info).toBeLessThan(0.6);
+  expect(essai.cale, info).toBe(true);
+  expect(essai.coincees, info).toBeGreaterThan(0);
+  expect(essai.cote, info).toBeLessThan(0);
+  expect(essai.travGenre, info).toBe("band");
+  expect(essai.travers, info).toBeGreaterThan(0.2);
+});
+
 // Les bordures (16 décembre 2026). Le sol du moteur physique est une dalle plate : une voiture
 // passait de la chaussée au trottoir sans un à-coup et une moto prenait la bordure en biais à
 // pleine vitesse sans broncher. Les bordures relevées par la Métropole sont maintenant des
