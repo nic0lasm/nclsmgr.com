@@ -2792,6 +2792,207 @@ test("un pare-chocs arraché pend, racle la route en étincelles et reste sur la
   expect(essai.repare).toBe(true);
 });
 
+// Contacts entre voitures, corps et passants (17 décembre 2026). Une voiture au pas traversait les
+// passants sans rien leur faire, roulait à travers les corps étendus (sortis du moteur physique une
+// fois immobiles) et un corps projeté traversait la foule. Maintenant : au pas, le passant est
+// repoussé hors de la voiture et recule en titubant ; un peu plus vite, il tombe sur le capot ; un
+// corps couché revient dans le moteur physique quand une voiture arrive et la roue monte dessus ;
+// un corps lancé renverse ceux qu'il rencontre. Rue droite et dégagée vers le nord (x = 14,5).
+test("une voiture au pas pousse un passant puis le renverse, roule sur un corps, et un corps projeté renverse un passant", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Point = { x: number; y: number; z: number };
+    type Corps = { rag: unknown; pp?: Point; headP?: Point };
+    type Passant = {
+      x: number;
+      z: number;
+      health: number;
+      dead: boolean;
+      fly: unknown;
+      rag: Corps | null;
+      state: string;
+      speed: number;
+      timer: number;
+      persistent?: boolean;
+      remove(): void;
+      damage(n: number, de: null, sorte: string): void;
+    };
+    type Voiture = {
+      x: number;
+      z: number;
+      heading: number;
+      halfL: number;
+      halfW: number;
+      speed: number;
+      driver?: unknown;
+      isBoat?: boolean;
+      bodyBumps?: number;
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      removeVehicle(v: Voiture): void;
+      input: { down: Set<string> };
+      vehicles: Voiture[];
+      peds: { list: Passant[]; spawnCiv(x: number, z: number, o: object): Passant | null };
+      player: {
+        x: number;
+        z: number;
+        health: number;
+        enterVehicle(v: Voiture): void;
+        exitVehicle(force: boolean): void;
+      };
+      bodies: { ready: boolean; broken?: boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const pl = jeu.player;
+    const X = 14.5,
+      Z = -390;
+    const degager = () => {
+      for (const v of [...jeu.vehicles])
+        if (!v.isBoat && Math.abs(v.x - X) < 12 && v.z > Z - 20 && v.z < Z + 60)
+          jeu.removeVehicle(v);
+      for (const p of [...jeu.peds.list])
+        if (!p.persistent && Math.abs(p.x - X) < 12 && p.z > Z - 20 && p.z < Z + 60) {
+          p.remove();
+          jeu.peds.list.splice(jeu.peds.list.indexOf(p), 1);
+        }
+    };
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    const passant = (x: number, z: number) => {
+      const p = jeu.peds.spawnCiv(x, z, {})!;
+      p.state = "idle";
+      p.speed = 0;
+      p.timer = 99;
+      return p;
+    };
+    const auVolant = async (x: number, z: number) => {
+      const v = new Modele("berline", x, z, 0);
+      jeu.addVehicle(v);
+      pl.x = x + 1.5;
+      pl.z = z;
+      pl.enterVehicle(v);
+      for (let i = 0; i < 300 && v.driver !== "player"; i++) jeu.update(1 / 30);
+      await pause();
+      return v;
+    };
+    const descendre = async (v: Voiture) => {
+      jeu.input.down.clear();
+      pl.exitVehicle(true);
+      for (let i = 0; i < 40; i++) jeu.update(1 / 30);
+      jeu.removeVehicle(v);
+      await pause();
+    };
+    // 1 et 2. Au pas (≈ 4 km/h) puis un peu plus vite (≈ 9 km/h) sur un passant arrêté devant.
+    const auPas = async (cible: number) => {
+      degager();
+      pl.x = X + 4;
+      pl.z = Z;
+      const v = await auVolant(X, Z);
+      const p = passant(X + 0.3, Z + 7);
+      const sante = p.health;
+      let ecart = 9,
+        tombe = false;
+      for (let i = 0; i < 240; i++) {
+        if (v.speed < cible) jeu.input.down.add("KeyW");
+        else jeu.input.down.delete("KeyW");
+        jeu.update(1 / 60);
+        const fx = Math.sin(v.heading),
+          fz = Math.cos(v.heading);
+        const devant = (p.x - v.x) * fx + (p.z - v.z) * fz - v.halfL;
+        const cote = Math.abs((p.x - v.x) * fz - (p.z - v.z) * fx);
+        if (p.fly || p.rag) tombe = true;
+        else if (cote < v.halfW) ecart = Math.min(ecart, devant);
+        if (i % 10 === 0) await pause();
+      }
+      await descendre(v);
+      return { ecart, tombe, blessure: sante - p.health };
+    };
+    const pas = await auPas(1.1);
+    const vite = await auPas(2.6);
+    // 3. Un corps étendu sur la chaussée ; la voiture arrive à 30 km/h, une roue dans l'axe du bassin.
+    degager();
+    pl.x = X + 4;
+    pl.z = Z + 10;
+    const mort = passant(X, Z + 14);
+    mort.damage(500, null, "bullet");
+    for (let i = 0; i < 400 && !(mort.rag && !mort.rag.rag); i++) {
+      jeu.update(1 / 60);
+      if (i % 20 === 0) await pause();
+    }
+    const fige = !!(mort.rag && !mort.rag.rag);
+    const bassin =
+      mort.rag && mort.rag.pp ? { x: mort.rag.pp.x, z: mort.rag.pp.z } : { x: X, z: Z + 14 };
+    const v3 = await auVolant(bassin.x + 0.78, Z - 4);
+    let reveille = false,
+      passe = false;
+    for (let i = 0; i < 300 && !passe; i++) {
+      if (v3.speed < 8.5) jeu.input.down.add("KeyW");
+      else jeu.input.down.delete("KeyW");
+      jeu.update(1 / 60);
+      if (mort.rag && mort.rag.rag) reveille = true;
+      passe = v3.z > bassin.z + 4;
+      if (i % 10 === 0) await pause();
+    }
+    const bosses = v3.bodyBumps || 0;
+    await descendre(v3);
+    // 4. Un passant lancé à 32 km/h vers un autre, 3 m plus loin.
+    degager();
+    pl.x = X - 8;
+    pl.z = Z + 20;
+    const lance = passant(X, Z + 20);
+    const cible = passant(X, Z + 23);
+    for (let i = 0; i < 2; i++) jeu.update(1 / 60);
+    const santeCible = cible.health;
+    (lance as unknown as { fly: object }).fly = { vx: 0, vz: 9, vy: 1.2, spin: 1 };
+    let renverse = false;
+    for (let i = 0; i < 150; i++) {
+      jeu.update(1 / 60);
+      if (cible.fly || cible.rag) renverse = true;
+      if (i % 10 === 0) await pause();
+    }
+    return {
+      pas,
+      vite,
+      corps: { fige, reveille, passe, bosses },
+      foule: { renverse, blessure: santeCible - cible.health },
+    };
+  });
+  // Au pas : le passant reste hors de la voiture (l'avant ne le traverse pas) et ne tombe pas.
+  expect(essai.pas.ecart, JSON.stringify(essai)).toBeGreaterThan(0.1);
+  expect(essai.pas.tombe, JSON.stringify(essai)).toBe(false);
+  // Un peu plus vite : renversé, légèrement blessé.
+  expect(essai.vite.tombe, JSON.stringify(essai)).toBe(true);
+  expect(essai.vite.blessure).toBeGreaterThan(0);
+  expect(essai.vite.blessure).toBeLessThan(40);
+  // Le corps immobile revient dans le moteur physique, la roue monte dessus.
+  expect(essai.corps.fige, JSON.stringify(essai)).toBe(true);
+  expect(essai.corps.reveille, JSON.stringify(essai)).toBe(true);
+  expect(essai.corps.passe, JSON.stringify(essai)).toBe(true);
+  expect(essai.corps.bosses, JSON.stringify(essai)).toBeGreaterThan(0);
+  // Le corps lancé renverse le passant qu'il rencontre.
+  expect(essai.foule.renverse, JSON.stringify(essai)).toBe(true);
+  expect(essai.foule.blessure).toBeGreaterThan(0);
+});
+
 // Régression du 6 décembre 2026 : le jeu gelait au bout d'une minute. Le moteur physique libérait
 // les réglages partagés des corps qui tombent dès que le premier était relâché ; le suivant lisait
 // de la mémoire libérée et le moteur mourait, arrêtant la boucle du jeu. On joue ici une minute de
