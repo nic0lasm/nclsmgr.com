@@ -2053,6 +2053,187 @@ test("une chaise de terrasse lancée renverse un passant et cabosse une voiture"
   expect(essai.touchee).toBe(true);
 });
 
+// Les portières et les capots arrachés (17 décembre 2026). Ils tombaient tout droit, traversaient
+// les murs et les passants et se posaient à plat au même endroit. Ce sont maintenant des pièces du
+// moteur physique : la tôle prend le vent, vole, retombe, glisse en étincelles, renverse qui elle
+// touche, se ramasse et se lance comme les autres objets de la rue.
+test("une portière arrachée renverse un passant, un capot soufflé vole haut et tout retombe à plat", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Point = { x: number; y: number; z: number };
+    type Panneau = { s: number; front: boolean; hood: boolean; a: number };
+    type Piece = { it: { kind: string }; piece: { position: Point } | null };
+    type Passant = {
+      x: number;
+      z: number;
+      health: number;
+      dead: boolean;
+      fly: unknown;
+      rag: unknown;
+      state: string;
+      speed: number;
+      timer: number;
+      persistent?: boolean;
+      remove(): void;
+    };
+    type Voiture = {
+      x: number;
+      z: number;
+      isBoat?: boolean;
+      def: { bike?: boolean };
+      doors: Panneau[];
+      door(cote: number, avant: boolean): Panneau | null;
+      tearDoor(d: Panneau, elan: number, haut: number): void;
+      explode(): void;
+      repairBody(): void;
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      removeVehicle(v: Voiture): void;
+      vehicles: Voiture[];
+      player: { x: number; z: number; heading: number; speed: number; vx: number; vz: number };
+      peds: { list: Passant[]; spawnCiv(x: number, z: number, o: object): Passant | null };
+      bodies: { ready: boolean; broken?: boolean };
+      grid: { blocked(x: number, z: number): boolean };
+      loosePanels: { count: number; last: { d: Piece } | null; live: { d: Piece }[] };
+      carry: { held: { it: { kind: string } } | null; throwIt(): void };
+      input: { pressed: Set<string> };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const pl = jeu.player;
+    // La rue droite et dégagée vers le nord (x = 14,5).
+    const X = 14.5,
+      Z = -385;
+    const degager = () => {
+      for (const v of [...jeu.vehicles])
+        if (!v.isBoat && Math.abs(v.x - X) < 14 && Math.abs(v.z - Z) < 25) jeu.removeVehicle(v);
+      for (const p of [...jeu.peds.list])
+        if (!p.persistent && Math.abs(p.x - X) < 14 && Math.abs(p.z - Z) < 25) {
+          p.remove();
+          jeu.peds.list.splice(jeu.peds.list.indexOf(p), 1);
+        }
+    };
+    pl.x = X - 6;
+    pl.z = Z - 6;
+    for (let i = 0; i < 20; i++) jeu.update(1 / 30);
+    degager();
+    const Modele = jeu.vehicles.find((v) => !v.isBoat && !v.def.bike)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    // 1. La portière avant gauche, grande ouverte, arrachée d'un coup vers un passant à 2,6 m.
+    const v = new Modele("berline", X, Z, 0);
+    jeu.addVehicle(v);
+    const passant = jeu.peds.spawnCiv(X + 2.6, Z + 0.9, {});
+    if (!passant) return { passant: false };
+    passant.state = "idle";
+    passant.speed = 0;
+    passant.timer = 99;
+    const sante = passant.health;
+    const n0 = jeu.loosePanels.count;
+    const porte = v.door(1, true)!;
+    porte.a = 0.9;
+    v.tearDoor(porte, 7, 1);
+    const piece = jeu.loosePanels.count > n0 ? jeu.loosePanels.last!.d : null;
+    if (!piece) return { passant: true, piece: false };
+    let tombe = false;
+    for (let i = 0; i < 150; i++) {
+      jeu.update(1 / 30);
+      if (passant.fly || passant.rag || passant.dead) tombe = true;
+      if (i % 10 === 0) await pause();
+    }
+    const P = piece.piece!.position;
+    // Couchée à plat sur la chaussée (debout sur sa tranche, son milieu serait à 0,38 m).
+    const porteAPlat = P.y < 0.25 && !jeu.grid.blocked(P.x, P.z);
+    // 2. Ramassée et lancée (le passant à terre écarté : la touche G le bousculerait).
+    passant.remove();
+    jeu.peds.list.splice(jeu.peds.list.indexOf(passant), 1);
+    pl.x = P.x - 0.8;
+    pl.z = P.z;
+    pl.heading = Math.PI / 2;
+    pl.speed = pl.vx = pl.vz = 0;
+    jeu.update(1 / 60);
+    jeu.input.pressed.add("KeyG");
+    jeu.update(1 / 60);
+    jeu.input.pressed.clear();
+    const tenue = jeu.carry.held ? jeu.carry.held.it.kind : null;
+    if (jeu.carry.held) {
+      for (let i = 0; i < 10; i++) jeu.update(1 / 60);
+      jeu.carry.throwIt();
+      for (let i = 0; i < 60; i++) jeu.update(1 / 30);
+    }
+    // 3. Une autre voiture explose : le capot part haut, tout retombe à plat hors des murs.
+    v.repairBody();
+    const reparee = v.doors.length;
+    jeu.removeVehicle(v);
+    const w = new Modele("berline", X, Z + 8, 0);
+    jeu.addVehicle(w);
+    pl.x = X - 6;
+    pl.z = Z - 6;
+    const n1 = jeu.loosePanels.count;
+    w.explode();
+    const vol = jeu.loosePanels.live.map((o) => o.d).filter((d) => d.piece && d !== piece);
+    const haut = vol.map(() => 0);
+    for (let i = 0; i < 300; i++) {
+      jeu.update(1 / 30);
+      vol.forEach((d, k) => {
+        if (d.piece) haut[k] = Math.max(haut[k], d.piece.position.y);
+      });
+      if (i % 10 === 0) await pause();
+    }
+    const capot = vol.findIndex((d) => d.it.kind === "hood");
+    const posees = vol.filter(
+      (d) =>
+        d.piece &&
+        d.piece.position.y < 0.7 &&
+        !jeu.grid.blocked(d.piece.position.x, d.piece.position.z),
+    ).length;
+    return {
+      passant: true,
+      piece: true,
+      tombe,
+      blesse: passant.health < sante,
+      porteAPlat,
+      tenue,
+      reparee,
+      arraches: jeu.loosePanels.count - n1,
+      capotHaut: capot >= 0 ? haut[capot] : 0,
+      posees,
+      envol: vol.length,
+    };
+  });
+  expect(essai.passant).toBe(true);
+  expect(essai.piece).toBe(true);
+  // Le passant touché par la portière est renversé et blessé.
+  expect(essai.tombe, JSON.stringify(essai)).toBe(true);
+  expect(essai.blesse).toBe(true);
+  // La portière finit couchée à plat, hors des murs, et se ramasse.
+  expect(essai.porteAPlat, JSON.stringify(essai)).toBe(true);
+  expect(essai.tenue).toBe("door");
+  // Au garage, la voiture retrouve ses six panneaux (quatre portières, capot, coffre).
+  expect(essai.reparee).toBe(6);
+  // L'explosion arrache le capot (toujours) qui monte à plus de 2,5 m, et tout retombe.
+  expect(essai.arraches!).toBeGreaterThanOrEqual(1);
+  expect(essai.capotHaut!, JSON.stringify(essai)).toBeGreaterThan(2.5);
+  expect(essai.posees).toBe(essai.envol);
+});
+
 // Régression du 6 décembre 2026 : le jeu gelait au bout d'une minute. Le moteur physique libérait
 // les réglages partagés des corps qui tombent dès que le premier était relâché ; le suivant lisait
 // de la mémoire libérée et le moteur mourait, arrêtant la boucle du jeu. On joue ici une minute de
