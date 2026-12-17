@@ -2344,16 +2344,17 @@ test("une portière arrachée renverse un passant, un capot soufflé vole haut e
           jeu.peds.list.splice(jeu.peds.list.indexOf(p), 1);
         }
     };
-    pl.x = X - 6;
-    pl.z = Z - 6;
-    for (let i = 0; i < 20; i++) jeu.update(1 / 30);
-    degager();
-    const Modele = jeu.vehicles.find((v) => !v.isBoat && !v.def.bike)!.constructor as new (
+    // Le modèle est pris avant de vider la rue : il peut ne rester aucune voiture ensuite.
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
       type: string,
       x: number,
       z: number,
       cap: number,
     ) => Voiture;
+    pl.x = X - 6;
+    pl.z = Z - 6;
+    for (let i = 0; i < 20; i++) jeu.update(1 / 30);
+    degager();
     // 1. La portière avant gauche, grande ouverte, arrachée d'un coup vers un passant à 2,6 m.
     const v = new Modele("berline", X, Z, 0);
     jeu.addVehicle(v);
