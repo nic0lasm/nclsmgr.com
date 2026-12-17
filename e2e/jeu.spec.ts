@@ -2099,11 +2099,12 @@ test("un corps projeté par-dessus le parapet tombe dans le Rhône et le héros 
   expect(essai.nage).toBe(true);
   expect(essai.xHeros).toBeGreaterThan(236);
   expect(essai.yHeros).toBeLessThan(-3.5);
-  // Le passant est tombé dans l'eau (4,2 m sous la rue), y flotte et dérive avec le courant.
+  // Le passant est tombé dans l'eau (6,6 m sous la rue, son vrai niveau depuis le 17 décembre),
+  // y flotte et dérive avec le courant.
   expect(essai.corps).not.toBeNull();
   expect(essai.corps!.x).toBeGreaterThan(236);
-  expect(essai.corps!.y).toBeLessThan(-3.5);
-  expect(essai.corps!.y).toBeGreaterThan(-6);
+  expect(essai.corps!.y).toBeLessThan(-5.5);
+  expect(essai.corps!.y).toBeGreaterThan(-8.5);
   expect(essai.derive).toBeGreaterThan(0.3);
   expect(essai.fige).toBe(false);
 });
