@@ -36,7 +36,13 @@ export default defineConfig({
   reporter: process.env.CI ? "github" : "list",
   use: {
     baseURL: `http://127.0.0.1:${port}`,
-    launchOptions: process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {},
+    // Mémoire du script lue au plus juste et après un passage du ramasse-miettes : sans ces deux
+    // options, performance.memory rend une valeur arrondie, gardée en cache, qui compte aussi les
+    // objets déjà abandonnés (le test d'endurance du jeu passait ou non selon le moment du ménage).
+    launchOptions: {
+      args: ["--enable-precise-memory-info", "--js-flags=--expose-gc"],
+      ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}),
+    },
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: [
