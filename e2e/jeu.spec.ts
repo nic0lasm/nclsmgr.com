@@ -3200,6 +3200,8 @@ test("le jeu tient la durée : une minute de chutes sans erreur ni mémoire à b
         if ((q.rag as { physical?: boolean }).physical) vus.add(q.rag);
       }
       if (i % 60 === 0) {
+        // (ce qui reste en vie : les objets abandonnés ne mettent pas la mémoire à bout)
+        (window as unknown as { gc?: () => void }).gc?.();
         picMemoire = Math.max(picMemoire, memoire()?.usedJSHeapSize ?? 0);
         await pause();
       }
