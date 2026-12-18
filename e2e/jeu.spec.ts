@@ -2127,7 +2127,9 @@ test("une voiture brise une vitrine, le héros bute sur un banc, la balle touche
         10,
         pl,
       );
-      if (h && h.kind === "wall") continue;
+      // (un mur, ou un passant, une voiture de la circulation dans la ligne de tir : l'abribus
+      // suivant)
+      if (h && ["wall", "ped", "dog", "vehicle", "player"].includes(h.kind)) continue;
       vitreAbri = !!(h && h.kind === "debris" && h.target && h.target.glassOf === a);
       break;
     }
