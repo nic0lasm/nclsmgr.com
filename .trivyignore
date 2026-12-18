@@ -1,0 +1,4 @@
+# busybox 1.37.0 (CVE-2026-38754) : corrigé en 1.37.0-r33, pas encore servi par Alpine
+# pour arm64 au 18 décembre 2026. Exception acceptée en attendant ; à retirer dès
+# que l'image arm64 reçoit r33 (elle expire d'elle-même à la date indiquée).
+CVE-2026-38754 exp:2027-01-15
