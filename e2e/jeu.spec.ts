@@ -3314,6 +3314,214 @@ test("un jeune arbre plie à 35 km/h et s'arrache à 55 km/h, un platane percut�
   expect(essai.fin3, info).toBeLessThan(5);
 });
 
+// Une bouche d'incendie arrachée par une voiture crache une colonne d'eau d'une dizaine de mètres
+// (jet de 100 mm à ~14 m/s) : sa poussée soulève ce qui passe dessus. Un passant posé sur la
+// bouche est projeté en l'air, le héros qui marche dessus tombe et se fait tremper, une poubelle
+// monte dans la colonne, et l'eau s'étale sur la chaussée.
+test("une bouche d'incendie arrachée crache une colonne d'eau qui soulève passant, héros et poubelle", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Voiture = {
+      x: number;
+      z: number;
+      vx: number;
+      vz: number;
+      heading: number;
+      isBoat?: boolean;
+    };
+    type Objet = { x: number; z: number; kind: string; down: boolean };
+    type Morceau = { piece: { position: { x: number; y: number; z: number } } };
+    type Vecteur = {
+      x: number;
+      y: number;
+      z: number;
+      set(x: number, y: number, z: number): Vecteur;
+      clone(): Vecteur;
+    };
+    type Corps = { pelvisY?: number } | null;
+    type Passant = { x: number; z: number; rag: Corps; persistent?: boolean };
+    type Jet = { it: Objet | null; p: number; top: number; wetR: number };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      removeVehicle(v: Voiture): void;
+      vehicles: Voiture[];
+      grid: { blocked(x: number, z: number): boolean };
+      world: { furniture: { knockables: Objet[] } };
+      geysers: { list: Jet[] };
+      debris: {
+        pieceOf(o: Objet): { position: Vecteur };
+        setDown(o: Objet, bas: boolean): void;
+        boxOf(o: Objet): unknown;
+        addBody(
+          p: { position: Vecteur },
+          o: Objet,
+          b: unknown,
+          v: Vecteur,
+          s: Vecteur,
+          neuf: boolean,
+        ): Morceau;
+      };
+      peds: { list: Passant[]; spawnCiv(x: number, z: number): Passant };
+      player: {
+        x: number;
+        z: number;
+        rag: Corps;
+        stains: { wet: number };
+        enterVehicle(v: Voiture): void;
+        exitVehicle(force?: boolean): void;
+      };
+      bodies: {
+        ready: boolean;
+        broken?: boolean;
+        dyn: { cars: Map<Voiture, { vel: { set(x: number, y: number, z: number): void } }> };
+      };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    const pl = jeu.player;
+    // Une bouche avec 16 m de voie libre devant elle et 4 m derrière.
+    const bouches = jeu.world.furniture.knockables
+      .filter((o) => o.kind === "hydrant" && !o.down)
+      .sort((a, b) => Math.hypot(a.x - pl.x, a.z - pl.z) - Math.hypot(b.x - pl.x, b.z - pl.z));
+    let c: { it: Objet; ux: number; uz: number } | null = null;
+    for (const it of bouches) {
+      if (Math.hypot(it.x - pl.x, it.z - pl.z) > 700) break;
+      for (let h = 0; h < 8 && !c; h++) {
+        const a = (h / 8) * Math.PI * 2,
+          ux = Math.sin(a),
+          uz = Math.cos(a);
+        let libre = true;
+        for (let s = -4; s < 16 && libre; s += 0.5) {
+          if (s > -0.8 && s < 1) continue;
+          for (let l = -1.3; l <= 1.3; l += 0.4)
+            if (jeu.grid.blocked(it.x + ux * s + uz * l, it.z + uz * s - ux * l)) {
+              libre = false;
+              break;
+            }
+        }
+        if (libre) c = { it, ux, uz };
+      }
+      if (c) break;
+    }
+    if (!c) return { bouche: false };
+    const it = c.it;
+    // 1. Une berline à 32 km/h dans la bouche : arrachée, l'eau jaillit.
+    for (const v of [...jeu.vehicles])
+      if (!v.isBoat && Math.hypot(v.x - it.x, v.z - it.z) < 40) jeu.removeVehicle(v);
+    const cap = Math.atan2(-c.ux, -c.uz);
+    const v = new Modele("berline", it.x + c.ux * 12, it.z + c.uz * 12, cap);
+    jeu.addVehicle(v);
+    pl.x = v.x;
+    pl.z = v.z;
+    pl.enterVehicle(v);
+    for (let i = 0; i < 30; i++) jeu.update(1 / 60);
+    v.heading = cap;
+    const vx = (-c.ux * 32) / 3.6,
+      vz = (-c.uz * 32) / 3.6;
+    v.vx = vx;
+    v.vz = vz;
+    const r = jeu.bodies.dyn.cars.get(v);
+    if (r) r.vel.set(vx, 0, vz);
+    for (let i = 0; i < 100; i++) jeu.update(1 / 60);
+    pl.exitVehicle(true);
+    for (let i = 0; i < 20; i++) jeu.update(1 / 60);
+    jeu.removeVehicle(v);
+    const jet = jeu.geysers.list.find((q) => q.it === it);
+    if (!jet) return { bouche: true, cassee: it.down, jet: false };
+    for (let i = 0; i < 60; i++) jeu.update(1 / 60);
+    const pression = jet.p,
+      colonne = jet.top;
+    // 2. Un passant posé sur la bouche.
+    for (const p of jeu.peds.list)
+      if (!p.persistent && Math.hypot(p.x - it.x, p.z - it.z) < 6) {
+        p.x += 30;
+        p.z += 30;
+      }
+    const passant = jeu.peds.spawnCiv(it.x + 0.05, it.z + 0.04);
+    let bassin = 0;
+    for (let i = 0; i < 90; i++) {
+      jeu.update(1 / 60);
+      if (passant.rag) bassin = Math.max(bassin, passant.rag.pelvisY || 0);
+    }
+    // 3. Le héros arrive à pied sur la bouche.
+    pl.x = it.x - c.ux * 3;
+    pl.z = it.z - c.uz * 3;
+    for (let i = 0; i < 30; i++) jeu.update(1 / 60);
+    pl.x = it.x + 0.03;
+    pl.z = it.z - 0.03;
+    let tombe = false;
+    for (let i = 0; i < 90; i++) {
+      jeu.update(1 / 60);
+      if (pl.rag) tombe = true;
+    }
+    const mouille = pl.stains.wet;
+    for (let i = 0; i < 240 && pl.rag; i++) jeu.update(1 / 60);
+    // 4. Une poubelle lâchée sur la bouche.
+    const poubelle = jeu.world.furniture.knockables
+      .filter((o) => o.kind === "bin" && !o.down)
+      .sort((a, b) => Math.hypot(a.x - it.x, a.z - it.z) - Math.hypot(b.x - it.x, b.z - it.z))[0];
+    let haut = 0;
+    if (poubelle) {
+      const D = jeu.debris;
+      const piece = D.pieceOf(poubelle);
+      D.setDown(poubelle, true);
+      piece.position.set(it.x + 0.04, 0.45, it.z);
+      const zero = piece.position.clone().set(0, 0, 0);
+      const m = D.addBody(piece, poubelle, D.boxOf(poubelle), zero, zero.clone(), true);
+      for (let i = 0; i < 120; i++) {
+        jeu.update(1 / 60);
+        haut = Math.max(haut, m.piece.position.y);
+      }
+    }
+    return {
+      bouche: true,
+      cassee: it.down,
+      jet: true,
+      pression,
+      colonne,
+      bassin,
+      tombe,
+      mouille,
+      poubelle: !!poubelle,
+      haut,
+      flaque: jet.wetR,
+    };
+  });
+  const info = JSON.stringify(essai);
+  expect(essai.bouche, info).toBe(true);
+  expect(essai.cassee, info).toBe(true);
+  expect(essai.jet, info).toBe(true);
+  expect(essai.pression, info).toBeGreaterThan(0.8);
+  // (~10 m de haut à pleine pression)
+  expect(essai.colonne, info).toBeGreaterThan(7);
+  // (le bassin d'un passant debout est à ~0,95 m)
+  expect(essai.bassin, info).toBeGreaterThan(1.3);
+  expect(essai.tombe, info).toBe(true);
+  expect(essai.mouille, info).toBeGreaterThan(0.2);
+  expect(essai.poubelle, info).toBe(true);
+  expect(essai.haut, info).toBeGreaterThan(2);
+  expect(essai.flaque, info).toBeGreaterThan(3);
+});
+
 // Régression du 6 décembre 2026 : le jeu gelait au bout d'une minute. Le moteur physique libérait
 // les réglages partagés des corps qui tombent dès que le premier était relâché ; le suivant lisait
 // de la mémoire libérée et le moteur mourait, arrêtant la boucle du jeu. On joue ici une minute de
