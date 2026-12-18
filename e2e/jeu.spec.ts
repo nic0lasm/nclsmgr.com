@@ -3522,6 +3522,160 @@ test("une bouche d'incendie arrachée crache une colonne d'eau qui soulève pass
   expect(essai.flaque, info).toBeGreaterThan(3);
 });
 
+// Le souffle d'un rotor : un hélicoptère de deux tonnes en vol stationnaire jette l'air vers le bas
+// (théorie de la quantité de mouvement, ~10 m/s dans le disque, ~20 m/s dans le sillage) et cet air
+// file au ras du sol. À 3 m de haut au-dessus du gravier de Bellecour, la poussière monte, les
+// passants s'en écartent ou titubent ; au-dessus d'une terrasse, les chaises se renversent ; à 40 m
+// de haut, il ne reste qu'une brise.
+test("le souffle d'un hélicoptère soulève la poussière, chasse les passants et renverse les chaises", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Objet = { x: number; z: number; kind: string; down: boolean; off?: boolean };
+    type Helico = {
+      x: number;
+      y: number;
+      z: number;
+      vy: number;
+      rotorK: number;
+      engine: boolean;
+      landed: boolean;
+      sync(): void;
+      m: { rotor: { rotation: { y: number } } };
+    };
+    type Passant = { x: number; z: number; rag: unknown; fly: unknown; removed?: boolean };
+    type Vent = { x: number; y: number; z: number; u: number };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      helis: {
+        list: Helico[];
+        fly: (h: Helico, dt: number, c: unknown) => number;
+      };
+      downwash: {
+        src: { Ug: number }[];
+        windAt(x: number, y: number, z: number): Vent;
+        puffs: { n: number } | null;
+        level: number;
+        stats: { tipped: number; people: number; staggered: number; knocked: number };
+      };
+      world: { furniture: { knockables: Objet[] }; knockExtra?: { items: Objet[] } };
+      peds: { list: Passant[]; spawnCiv(x: number, z: number): Passant };
+      player: { x: number; z: number; vehicle: unknown };
+      bodies: { ready: boolean; broken?: boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const pas = async (n: number) => {
+      for (let i = 0; i < n; i++) {
+        jeu.update(1 / 60);
+        if (i % 30 === 0) await pause();
+      }
+    };
+    const h = jeu.helis.list[0];
+    if (!h) return { helico: false };
+    // L'hélicoptère tenu en vol stationnaire à `alt` m au-dessus de (x, z).
+    const tenu = { alt: 3, x: h.x, z: h.z, on: true };
+    const vole = jeu.helis.fly;
+    jeu.helis.fly = function (hh: Helico, dt: number, c: unknown) {
+      if (hh !== h || !tenu.on) return vole.call(this, hh, dt, c);
+      hh.rotorK = 1;
+      hh.engine = true;
+      hh.landed = false;
+      hh.vy = 0;
+      hh.y = 1.07 + tenu.alt;
+      hh.x = tenu.x;
+      hh.z = tenu.z;
+      hh.sync();
+      hh.m.rotor.rotation.y += dt * 42;
+      return 0;
+    };
+    h.rotorK = 1;
+    h.landed = false;
+    const pl = jeu.player;
+    const x0 = h.x,
+      z0 = h.z;
+    // 1. À 3 m au-dessus de son aire sur Bellecour, des passants autour, le héros à 10 m.
+    pl.x = x0 + 10;
+    pl.z = z0;
+    const passants: { p: Passant; r: number; a: number }[] = [];
+    for (let i = 0; i < 8; i++) {
+      const a = i * 0.785,
+        r = 5 + (i % 4) * 2;
+      passants.push({ p: jeu.peds.spawnCiv(x0 + Math.sin(a) * r, z0 + Math.cos(a) * r), r, a });
+    }
+    await pas(240);
+    const vent = jeu.downwash.windAt(x0 + 8, 1, z0).u;
+    const poussiere = jeu.downwash.puffs ? jeu.downwash.puffs.n : 0;
+    const ressenti = jeu.downwash.level;
+    let chasses = 0;
+    for (const q of passants)
+      if (q.p.removed || q.p.rag || q.p.fly || Math.hypot(q.p.x - x0, q.p.z - z0) > q.r + 3)
+        chasses++;
+    // 2. À 40 m de haut : une brise.
+    tenu.alt = 40;
+    await pas(60);
+    const haut = jeu.downwash.src.length ? jeu.downwash.src[0].Ug : 0;
+    // 3. À 3 m au-dessus d'une terrasse (ou de ce qui tient debout sans être fixé).
+    const legers = ["chair", "table", "parasol", "bucket", "bloom", "fruit"];
+    const tous = jeu.world.furniture.knockables
+      .concat(jeu.world.knockExtra ? jeu.world.knockExtra.items : [])
+      .filter((o) => legers.includes(o.kind) && !o.down && !o.off);
+    let cible: Objet | null = null,
+      mieux = 0;
+    for (const o of tous) {
+      let n = 0;
+      for (const q of tous) if (Math.abs(q.x - o.x) < 5 && Math.abs(q.z - o.z) < 5) n++;
+      if (n > mieux) {
+        mieux = n;
+        cible = o;
+      }
+    }
+    let renverses = 0;
+    if (cible) {
+      const proches = tous.filter((q) => Math.hypot(q.x - cible!.x, q.z - cible!.z) < 10);
+      tenu.alt = 3;
+      tenu.x = cible.x;
+      tenu.z = cible.z;
+      pl.x = cible.x + 15;
+      pl.z = cible.z;
+      await pas(180);
+      renverses = proches.filter((q) => q.down).length;
+    }
+    tenu.on = false;
+    return {
+      helico: true,
+      vent,
+      poussiere,
+      ressenti,
+      chasses,
+      haut,
+      legers: tous.length,
+      renverses,
+      stats: jeu.downwash.stats,
+    };
+  });
+  const info = JSON.stringify(essai);
+  expect(essai.helico, info).toBe(true);
+  // (~16 m/s au ras du sol à 3 m de haut, à 8 m de l'axe ~12 m/s)
+  expect(essai.vent, info).toBeGreaterThan(8);
+  expect(essai.poussiere, info).toBeGreaterThan(20);
+  expect(essai.ressenti, info).toBeGreaterThan(0.1);
+  expect(essai.chasses, info).toBeGreaterThanOrEqual(4);
+  expect(essai.haut, info).toBeLessThan(7);
+  if (essai.legers) expect(essai.renverses, info).toBeGreaterThanOrEqual(1);
+});
+
 // Régression du 6 décembre 2026 : le jeu gelait au bout d'une minute. Le moteur physique libérait
 // les réglages partagés des corps qui tombent dès que le premier était relâché ; le suivant lisait
 // de la mémoire libérée et le moteur mourait, arrêtant la boucle du jeu. On joue ici une minute de
