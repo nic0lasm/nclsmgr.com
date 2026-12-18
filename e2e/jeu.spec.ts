@@ -975,7 +975,7 @@ test("une voiture jetée de côté contre un arbre s'y enroule, portières coinc
       removeVehicle(v: Voiture): void;
       vehicles: Voiture[];
       grid: { blocked(x: number, z: number): boolean };
-      world: { trees: { x: number; z: number }[] };
+      world: { trees: { x: number; z: number; height?: number }[] };
       player: {
         x: number;
         z: number;
@@ -1020,8 +1020,10 @@ test("une voiture jetée de côté contre un arbre s'y enroule, portières coinc
     // 1. Un arbre seul avec 9 m de dégagé d'un côté ; la berline posée de flanc à 3 m, lancée
     // de côté à 60 km/h.
     let arbre: { x: number; z: number; a: number } | null = null;
+    // (un arbre adulte : un jeune arbre de moins de 11 m s'arrache, voir plus bas)
     for (const t of jeu.world.trees || []) {
       if (Math.hypot(t.x - pl.x, t.z - pl.z) > 400 || !jeu.grid.blocked(t.x, t.z)) continue;
+      if (t.height && t.height < 11) continue;
       for (let h = 0; h < 8 && !arbre; h++) {
         const a = (h / 8) * Math.PI * 2,
           ux = Math.sin(a),
@@ -3110,6 +3112,206 @@ test("une voiture au pas pousse un passant puis le renverse, roule sur un corps,
   // Le corps lancé renverse le passant qu'il rencontre.
   expect(essai.foule.renverse, JSON.stringify(essai)).toBe(true);
   expect(essai.foule.blessure).toBeGreaterThan(0);
+});
+
+// Les arbres (18 décembre 2026). Un arbre percuté était un bloc d'un mètre qui ne bougeait pas :
+// la voiture s'arrêtait net contre un jeune arbre de 6 m comme contre un platane centenaire, et
+// le houppier restait immobile. Le tronc est maintenant dans le moteur physique à sa vraie
+// grosseur ; un choc fait osciller le houppier et tomber des brindilles (des feuilles hors
+// saison) ; un jeune arbre plie sous une voiture à 35 km/h et reste penché, et à 55 km/h il est
+// arraché de sa fosse et tombe, la voiture perdant ce que l'arbre a pris et continuant sa route.
+test("un jeune arbre plie à 35 km/h et s'arrache à 55 km/h, un platane percuté tremble et perd ses brindilles", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Voiture = {
+      x: number;
+      z: number;
+      vx: number;
+      vz: number;
+      heading: number;
+      speed: number;
+      isBoat?: boolean;
+    };
+    type Arbre = {
+      x: number;
+      z: number;
+      height?: number;
+      ti?: unknown;
+      down?: boolean;
+      sw?: { leanTo: number } | null;
+      lean?: { a: number } | null;
+      m: { H: number; vSnap: number };
+    };
+    type Chute = {
+      t: Arbre;
+      q?: { x: number; y: number; z: number; w: number };
+      p?: { y: number };
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      removeVehicle(v: Voiture): void;
+      vehicles: Voiture[];
+      grid: { blocked(x: number, z: number): boolean };
+      world: { trees: Arbre[] };
+      treeFall: { ensure(): void; fallen: Chute[]; leaves: { n: number } | null };
+      player: {
+        x: number;
+        z: number;
+        enterVehicle(v: Voiture): void;
+        exitVehicle(force?: boolean): void;
+      };
+      bodies: {
+        ready: boolean;
+        broken?: boolean;
+        dyn: { cars: Map<Voiture, { vel: { set(x: number, y: number, z: number): void } }> };
+      };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    const pl = jeu.player;
+    jeu.treeFall.ensure();
+    const lancer = (v: Voiture, vx: number, vz: number) => {
+      v.vx = vx;
+      v.vz = vz;
+      const r = jeu.bodies.dyn.cars.get(v);
+      if (r) r.vel.set(vx, 0, vz);
+    };
+    const pris = new Set<Arbre>();
+    // Un arbre de la hauteur voulue, 14 m de voie libre devant lui et 7 m derrière (ni mur, ni
+    // autre arbre).
+    const trouver = (h0: number, h1: number) => {
+      const liste = jeu.world.trees
+        .filter((t) => t.ti && !pris.has(t) && (t.height || 0) >= h0 && (t.height || 0) <= h1)
+        .sort((a, b) => Math.hypot(a.x - pl.x, a.z - pl.z) - Math.hypot(b.x - pl.x, b.z - pl.z));
+      for (const t of liste) {
+        if (Math.hypot(t.x - pl.x, t.z - pl.z) > 700) break;
+        for (let h = 0; h < 8; h++) {
+          const a = (h / 8) * Math.PI * 2,
+            ux = Math.sin(a),
+            uz = Math.cos(a);
+          let libre = true;
+          for (let s = -7; s < 14 && libre; s += 0.5)
+            for (let l = -1.6; l <= 1.6; l += 0.4)
+              if (jeu.grid.blocked(t.x + ux * s + uz * l, t.z + uz * s - ux * l)) {
+                libre = false;
+                break;
+              }
+          if (
+            libre &&
+            jeu.world.trees.some(
+              (o) =>
+                o !== t &&
+                Math.hypot(o.x - t.x, o.z - t.z) < 15 &&
+                Math.abs((o.x - t.x) * uz - (o.z - t.z) * ux) < 2 &&
+                (o.x - t.x) * ux + (o.z - t.z) * uz > -7,
+            )
+          )
+            libre = false;
+          if (libre) {
+            pris.add(t);
+            return { t, ux, uz };
+          }
+        }
+      }
+      return null;
+    };
+    // La berline lancée à kmh sur l'arbre depuis 11 m ; n images ensuite.
+    const foncer = (c: { t: Arbre; ux: number; uz: number }, kmh: number, n: number) => {
+      for (const v of [...jeu.vehicles])
+        if (!v.isBoat && Math.hypot(v.x - c.t.x, v.z - c.t.z) < 40) jeu.removeVehicle(v);
+      const cap = Math.atan2(-c.ux, -c.uz);
+      const v = new Modele("berline", c.t.x + c.ux * 11, c.t.z + c.uz * 11, cap);
+      jeu.addVehicle(v);
+      pl.x = v.x;
+      pl.z = v.z;
+      pl.enterVehicle(v);
+      for (let i = 0; i < 30; i++) jeu.update(1 / 60);
+      v.heading = cap;
+      lancer(v, (-c.ux * kmh) / 3.6, (-c.uz * kmh) / 3.6);
+      let vitesse = 0;
+      for (let i = 0; i < n; i++) {
+        jeu.update(1 / 60);
+        // (la vitesse un tiers de seconde après le choc : l'arbre est à 11 m, ~0,7 s à 55 km/h)
+        if (i === 62) vitesse = v.speed * 3.6;
+      }
+      const fin = v.speed * 3.6;
+      pl.exitVehicle(true);
+      for (let i = 0; i < 20; i++) jeu.update(1 / 60);
+      return { v, vitesse, fin };
+    };
+    // 1. Un jeune arbre (4 à 6,5 m) à 55 km/h : arraché, il tombe, la voiture continue.
+    const jeune = trouver(4, 6.5);
+    if (!jeune) return { jeune: false };
+    const a1 = foncer(jeune, 55, 220);
+    const chute = jeu.treeFall.fallen.find((d) => d.t === jeune.t);
+    let penche = 0;
+    if (chute && chute.q) {
+      const q = chute.q;
+      // (la hauteur de l'axe du tronc : y de l'image de (0, 1, 0) par le quaternion)
+      penche = (Math.acos(Math.min(1, 1 - 2 * (q.x * q.x + q.z * q.z))) * 180) / Math.PI;
+    }
+    // 2. Un autre jeune arbre à 35 km/h : il plie et reste debout, la voiture s'arrête.
+    const second = trouver(4, 6.5);
+    if (!second) return { jeune: true, second: false };
+    const a2 = foncer(second, 35, 240);
+    const plie = second.t.sw ? second.t.sw.leanTo : second.t.lean ? second.t.lean.a : 0;
+    // 3. Un grand arbre (plus de 14 m) à 40 km/h : il tient, son houppier tremble et s'effeuille.
+    const grand = trouver(14, 40);
+    if (!grand) return { jeune: true, second: true, grand: false };
+    const avant = jeu.treeFall.leaves ? jeu.treeFall.leaves.n : 0;
+    const a3 = foncer(grand, 40, 90);
+    return {
+      jeune: true,
+      second: true,
+      grand: true,
+      h1: jeune.t.height,
+      arrache: !!jeune.t.down,
+      vitesse1: a1.vitesse,
+      penche,
+      h2: second.t.height,
+      debout2: !second.t.down,
+      plie,
+      fin2: a2.fin,
+      debout3: !grand.t.down,
+      tremble: !!grand.t.sw,
+      brindilles: (jeu.treeFall.leaves ? jeu.treeFall.leaves.n : 0) - avant,
+      fin3: a3.fin,
+    };
+  });
+  const info = JSON.stringify(essai);
+  expect(essai.jeune, info).toBe(true);
+  expect(essai.second, info).toBe(true);
+  expect(essai.grand, info).toBe(true);
+  expect(essai.arrache, info).toBe(true);
+  expect(essai.vitesse1, info).toBeGreaterThan(5);
+  expect(essai.vitesse1, info).toBeLessThan(45);
+  expect(essai.penche, info).toBeGreaterThan(45);
+  expect(essai.debout2, info).toBe(true);
+  expect(essai.plie, info).toBeGreaterThan(0.08);
+  expect(essai.fin2, info).toBeLessThan(5);
+  expect(essai.debout3, info).toBe(true);
+  expect(essai.tremble, info).toBe(true);
+  expect(essai.brindilles, info).toBeGreaterThan(0);
+  expect(essai.fin3, info).toBeLessThan(5);
 });
 
 // Régression du 6 décembre 2026 : le jeu gelait au bout d'une minute. Le moteur physique libérait
