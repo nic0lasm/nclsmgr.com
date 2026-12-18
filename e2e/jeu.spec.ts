@@ -3676,6 +3676,161 @@ test("le souffle d'un hélicoptère soulève la poussière, chasse les passants 
   if (essai.legers) expect(essai.renverses, info).toBeGreaterThanOrEqual(1);
 });
 
+// Des balles dans un arbre : elles rencontrent le tronc à sa vraie grosseur (avant, une boîte
+// invisible d'un mètre les arrêtait en l'air à côté d'un tronc mince, avec la poussière et le bruit
+// de la pierre, et tout passait au-dessus de 3 m). Une balle tirée à 45 cm du tronc passe ; celle
+// qui le touche laisse une cicatrice. À travers la cime, la plupart passent en coupant des feuilles
+// (des brindilles en hiver), quelques-unes s'arrêtent dans une branche ; viser deux fois le même
+// point donne la même réponse.
+test("une balle touche le vrai tronc d'un arbre, passe à côté, coupe des feuilles dans la cime et y laisse une cicatrice", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Vec = { x: number; y: number; z: number; clone(): Vec };
+    type VecCtor = new (x: number, y: number, z: number) => Vec;
+    type Arbre = {
+      x: number;
+      z: number;
+      k: number;
+      tall?: number;
+      ti?: unknown;
+      shrub?: boolean;
+      down?: boolean;
+      m: { H: number };
+    };
+    type Coup = { kind: string; part?: string; dist: number; target: unknown } | null;
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      grid: { type(x: number, z: number): number };
+      world: { trees: Arbre[] };
+      weapons: {
+        trace(o: Vec, d: Vec, max: number, qui: unknown): Coup;
+        applyHit(h: Coup, dmg: number, de: string, d: Vec): void;
+        passes: unknown[];
+      };
+      treeFall: {
+        ensure(): void;
+        leaves: { n: number } | null;
+        scars: { im: { count: number } } | null;
+        stats: { shots: number; limbs: number; cuts: number };
+      };
+      player: { x: number; z: number; h: { root: { position: { constructor: VecCtor } } } };
+      bodies: { ready: boolean; broken?: boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const V = jeu.player.h.root.position.constructor;
+    const pl = jeu.player;
+    const tf = jeu.treeFall;
+    tf.ensure();
+    // Un arbre d'au moins 6 m, et une direction de tir dégagée sur 15 m (ni mur, ni obstacle).
+    const libre = (t: Arbre, a: number) => {
+      for (let r = 1; r <= 15; r++) {
+        const ty = jeu.grid.type(t.x + Math.sin(a) * r, t.z + Math.cos(a) * r);
+        if (ty !== 0 && ty !== 1) return false;
+      }
+      return true;
+    };
+    let arbre: Arbre | null = null,
+      cap = 0;
+    const tries = jeu.world.trees
+      .filter((t) => t.ti && !t.shrub && !t.down && t.k >= 0.5)
+      .sort((a, b) => Math.hypot(a.x - pl.x, a.z - pl.z) - Math.hypot(b.x - pl.x, b.z - pl.z));
+    for (const t of tries.slice(0, 80)) {
+      for (let i = 0; i < 16 && !arbre; i++) {
+        if (libre(t, (i * Math.PI) / 8)) {
+          arbre = t;
+          cap = (i * Math.PI) / 8;
+        }
+      }
+      if (arbre) break;
+    }
+    if (!arbre) return { arbre: false };
+    const t = arbre;
+    // (le tir part du côté dégagé, vers le tronc)
+    const fx = -Math.sin(cap),
+      fz = -Math.cos(cap);
+    const tir = (dec: number, y: number, appliquer = false) => {
+      const o = new V(t.x - fx * 8 + fz * dec, y, t.z - fz * 8 - fx * dec),
+        d = new V(fx, 0, fz);
+      const h = jeu.weapons.trace(o, d, 14, pl);
+      if (appliquer) jeu.weapons.applyHit(h, 20, "player", d);
+      return h;
+    };
+    const plein = tir(0, 1.2);
+    const rayon = 0.165 * t.k;
+    const tronc = !!plein && plein.kind === "tree" && plein.part === "trunk" && plein.target === t;
+    const ecart = plein ? Math.abs(plein.dist - (8 - rayon)) : 99;
+    const cote = tir(0.45 + rayon, 1.2);
+    const passe = !(cote && cote.kind === "tree" && cote.target === t && cote.dist < 8.5);
+    // Une cicatrice.
+    const s0 = tf.scars ? tf.scars.im.count : 0;
+    tir(0, 1.3, true);
+    const cicatrices = (tf.scars ? tf.scars.im.count : 0) - s0;
+    // La cime : 60 tirs à travers, à hauteur de son cœur.
+    const haut = 8.9 * t.k * (t.tall || 1);
+    let branches = 0,
+      traversees = 0,
+      varie = 0;
+    const f0 = tf.leaves ? tf.leaves.n : 0;
+    for (let i = 0; i < 60; i++) {
+      const a = cap + Math.PI + (i - 30) * 0.05,
+        dx = Math.sin(a),
+        dz = Math.cos(a);
+      const o = new V(
+        t.x - dx * 14 + dz * ((i % 7) - 3) * 0.4,
+        haut + ((i % 5) - 2) * 0.5,
+        t.z - dz * 14 - dx * ((i % 7) - 3) * 0.4,
+      );
+      const d = new V(dx, 0, dz);
+      const h = jeu.weapons.trace(o, d, 28, pl);
+      const h2 = jeu.weapons.trace(o.clone(), d.clone(), 28, pl);
+      if ((h && h.kind) !== (h2 && h2.kind) || (h && h2 && Math.abs(h.dist - h2.dist) > 1e-6))
+        varie++;
+      if (h && h.kind === "tree" && h.part === "limb") branches++;
+      else if (jeu.weapons.passes.length) traversees++;
+      jeu.weapons.applyHit(h, 20, "player", d);
+    }
+    for (let i = 0; i < 30; i++) jeu.update(1 / 60);
+    const feuilles = (tf.leaves ? tf.leaves.n : 0) - f0;
+    return {
+      arbre: true,
+      k: t.k,
+      tronc,
+      ecart,
+      passe,
+      cicatrices,
+      branches,
+      traversees,
+      varie,
+      feuilles,
+      stats: tf.stats,
+    };
+  });
+  const info = JSON.stringify(essai);
+  expect(essai.arbre, info).toBe(true);
+  expect(essai.tronc, info).toBe(true);
+  expect(essai.ecart, info).toBeLessThan(0.08);
+  expect(essai.passe, info).toBe(true);
+  expect(essai.cicatrices, info).toBe(1);
+  expect(essai.varie, info).toBe(0);
+  // (environ une balle sur cinq arrêtée par une branche dans la cime)
+  expect(essai.branches, info).toBeGreaterThanOrEqual(1);
+  expect(essai.traversees, info).toBeGreaterThan(essai.branches!);
+  expect(essai.feuilles, info).toBeGreaterThan(5);
+});
+
 // Régression du 6 décembre 2026 : le jeu gelait au bout d'une minute. Le moteur physique libérait
 // les réglages partagés des corps qui tombent dès que le premier était relâché ; le suivant lisait
 // de la mémoire libérée et le moteur mourait, arrêtant la boucle du jeu. On joue ici une minute de
