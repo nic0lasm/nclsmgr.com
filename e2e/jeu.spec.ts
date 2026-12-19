@@ -3049,15 +3049,26 @@ test("une voiture au pas pousse un passant puis le renverse, roule sur un corps,
     };
     const pas = await auPas(1.1);
     const vite = await auPas(2.6);
-    // 3. Un corps étendu sur la chaussée ; la voiture arrive à 30 km/h, une roue dans l'axe du bassin.
+    // 3. Un corps étendu en travers de la chaussée ; la voiture arrive à 30 km/h, une roue dans
+    // l'axe du bassin. (Un corps tombé dans l'axe de la roue glisse sous la caisse au lieu d'être
+    // franchi : on rejoue la chute, au plus 5 fois, jusqu'à ce qu'il tombe en travers.)
     degager();
-    pl.x = X + 4;
-    pl.z = Z + 10;
-    const mort = passant(X, Z + 14);
-    mort.damage(500, null, "bullet");
-    for (let i = 0; i < 400 && !(mort.rag && !mort.rag.rag); i++) {
-      jeu.update(1 / 60);
-      if (i % 20 === 0) await pause();
+    let mort = passant(X, Z + 14);
+    for (let tour = 0; tour < 5; tour++) {
+      if (tour > 0) mort = passant(X, Z + 14);
+      pl.x = X + 4;
+      pl.z = Z + 10;
+      mort.damage(500, null, "bullet");
+      for (let i = 0; i < 400 && !(mort.rag && !mort.rag.rag); i++) {
+        jeu.update(1 / 60);
+        if (i % 20 === 0) await pause();
+      }
+      const r = mort.rag;
+      if (!r || !r.pp || !r.headP) break;
+      const dx = Math.abs(r.pp.x - r.headP.x),
+        dz = Math.abs(r.pp.z - r.headP.z);
+      if (dx > 0.5 * dz || tour === 4) break;
+      degager();
     }
     const fige = !!(mort.rag && !mort.rag.rag);
     const bassin =
@@ -3821,6 +3832,160 @@ test("le vent de Lyon couche les cimes, fait voler feuilles et papiers, renverse
   expect(essai.bise.leves, info).toBeGreaterThan(5);
   if (essai.legers) expect(essai.renverses, info).toBeGreaterThanOrEqual(1);
   if (essai.ouverts) expect(essai.retournes, info).toBeGreaterThanOrEqual(1);
+});
+
+// Le feu dans le vent : la fumée d'une épave en feu monte sur sa chaleur et se couche sous le vent
+// (avant, fumées, flammes, gaz et parachute suivaient un « vent » tiré au hasard, sans rapport avec
+// celui des arbres), les flammes s'inclinent (corrélation AGA), et la voiture garée sous le vent
+// à un mètre prend feu en quelques dizaines de secondes, celle au vent non. Par temps calme, les
+// flammes restent droites.
+test("la fumée et les flammes suivent le vent et l'épave en feu embrase la voiture garée sous le vent, pas celle au vent", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Voiture = {
+      x: number;
+      z: number;
+      dead: boolean;
+      isBoat?: boolean;
+      isHeli?: boolean;
+      burnTimer?: number;
+      wreckFire?: number;
+      fireDose?: number;
+      def: { bike?: boolean };
+      explode(): void;
+      constructor: new (genre: string, x: number, z: number, cap: number) => Voiture;
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      vehicles: Voiture[];
+      grid: { type(x: number, z: number): number };
+      wind: {
+        set(U: number | null, a?: number, sig?: number): void;
+        at(x: number, y: number, z: number): { u: number };
+      };
+      effects: {
+        plumes: {
+          cloud: { n: number; pos: Float32Array; age: Float32Array; b0: Float32Array } | null;
+          flames: { n: number; ax: Float32Array } | null;
+        };
+      };
+      fireSpread: { stats: { caught: number } };
+      player: { x: number; z: number };
+      bodies: { ready: boolean; broken?: boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const pas = async (n: number) => {
+      for (let i = 0; i < n; i++) {
+        jeu.update(1 / 60);
+        if (i % 30 === 0) await pause();
+      }
+    };
+    const pl = jeu.player;
+    // Un endroit dégagé de 20 × 14 m près du joueur (ni mur, ni eau, ni obstacle, ni voiture).
+    let lieu: [number, number] | null = null;
+    for (let r = 0; r < 200 && !lieu; r += 4)
+      for (let a = 0; a < 24 && !lieu; a++) {
+        const x = Math.round(pl.x + Math.cos(a * 0.2618) * r),
+          z = Math.round(pl.z + Math.sin(a * 0.2618) * r);
+        let ok = true;
+        for (let dx = -10; dx <= 10 && ok; dx++)
+          for (let dz = -7; dz <= 7 && ok; dz++) if (jeu.grid.type(x + dx, z + dz) > 1) ok = false;
+        if (ok && !jeu.vehicles.some((v) => Math.abs(v.x - x) < 14 && Math.abs(v.z - z) < 12))
+          lieu = [x, z];
+      }
+    if (!lieu) return null;
+    const [x, z] = lieu;
+    pl.x = x;
+    pl.z = z + 12;
+    await pas(30);
+    const V = jeu.vehicles.find((v) => !v.isBoat && !v.isHeli && !v.def.bike)!.constructor;
+    const gare = (px: number) => {
+      const v = new V("berline", px, z, 0);
+      jeu.addVehicle(v);
+      return v;
+    };
+    // L'épave entre deux voitures garées flanc contre flanc, un mètre d'écart ; le vent souffle vers +x.
+    const A = gare(x),
+      B = gare(x + 2.85),
+      C = gare(x - 2.85);
+    jeu.wind.set(6, 0, 0.3);
+    await pas(60);
+    A.explode();
+    A.wreckFire = 120;
+    const P = jeu.effects.plumes;
+    const inclinaison = () => {
+      const F = P.flames;
+      if (!F || !F.n) return -1;
+      let s = 0;
+      for (let i = 0; i < F.n; i++) s += Math.acos(Math.min(1, F.ax[i * 3 + 1]));
+      return ((s / F.n) * 180) / Math.PI;
+    };
+    let prisB = -1,
+      dosesC = 0,
+      flammes = 0;
+    const panache = { n: 0, haut: 0, loin: 0 };
+    for (let s = 0; s < 45 * 4 && prisB < 0; s++) {
+      await pas(15);
+      if (s === 20) {
+        flammes = inclinaison();
+        const C2 = P.cloud!;
+        for (let i = 0; i < C2.n; i++)
+          if (C2.age[i] > 2.5 && C2.b0[i] > 4 && Math.abs(C2.pos[i * 3 + 2] - z) < 12) {
+            panache.n++;
+            panache.haut += C2.pos[i * 3 + 1];
+            panache.loin += C2.pos[i * 3] - A.x;
+          }
+      }
+      if ((B.burnTimer || 0) > 0 || B.dead) prisB = s / 4;
+      dosesC = Math.max(dosesC, C.fireDose || 0);
+    }
+    const prisC = (C.burnTimer || 0) > 0 || C.dead;
+    // Le vent tombe : les flammes de l'épave se redressent.
+    jeu.wind.set(0.3, 0, 0.2);
+    await pas(90);
+    const calme = inclinaison();
+    jeu.wind.set(null);
+    return {
+      rue: jeu.wind.at(x, 1.5, z).u,
+      flammes,
+      calme,
+      panache: {
+        n: panache.n,
+        haut: panache.haut / Math.max(1, panache.n),
+        loin: panache.loin / Math.max(1, panache.n),
+      },
+      prisB,
+      prisC,
+      dosesC,
+      propages: jeu.fireSpread.stats.caught,
+    };
+  });
+  test.skip(!essai, "pas d'endroit dégagé près du départ");
+  const info = JSON.stringify(essai);
+  // (6 m/s sur les toits, une place : flammes couchées à 50-70°, panache emporté à plusieurs mètres)
+  expect(essai!.flammes, info).toBeGreaterThan(40);
+  expect(essai!.panache.n, info).toBeGreaterThan(2);
+  expect(essai!.panache.loin, info).toBeGreaterThan(4);
+  expect(essai!.panache.haut, info).toBeGreaterThan(3);
+  expect(essai!.prisB, info).toBeGreaterThan(3);
+  expect(essai!.prisC, info).toBe(false);
+  expect(essai!.dosesC, info).toBeLessThan(0.5);
+  expect(essai!.calme, info).toBeGreaterThanOrEqual(0);
+  expect(essai!.calme, info).toBeLessThan(15);
 });
 
 // Des balles dans un arbre : elles rencontrent le tronc à sa vraie grosseur (avant, une boîte
