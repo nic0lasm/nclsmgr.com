@@ -3049,15 +3049,26 @@ test("une voiture au pas pousse un passant puis le renverse, roule sur un corps,
     };
     const pas = await auPas(1.1);
     const vite = await auPas(2.6);
-    // 3. Un corps étendu sur la chaussée ; la voiture arrive à 30 km/h, une roue dans l'axe du bassin.
+    // 3. Un corps étendu en travers de la chaussée ; la voiture arrive à 30 km/h, une roue dans
+    // l'axe du bassin. (Un corps tombé dans l'axe de la roue glisse sous la caisse au lieu d'être
+    // franchi : on rejoue la chute, au plus 5 fois, jusqu'à ce qu'il tombe en travers.)
     degager();
-    pl.x = X + 4;
-    pl.z = Z + 10;
-    const mort = passant(X, Z + 14);
-    mort.damage(500, null, "bullet");
-    for (let i = 0; i < 400 && !(mort.rag && !mort.rag.rag); i++) {
-      jeu.update(1 / 60);
-      if (i % 20 === 0) await pause();
+    let mort = passant(X, Z + 14);
+    for (let tour = 0; tour < 5; tour++) {
+      if (tour > 0) mort = passant(X, Z + 14);
+      pl.x = X + 4;
+      pl.z = Z + 10;
+      mort.damage(500, null, "bullet");
+      for (let i = 0; i < 400 && !(mort.rag && !mort.rag.rag); i++) {
+        jeu.update(1 / 60);
+        if (i % 20 === 0) await pause();
+      }
+      const r = mort.rag;
+      if (!r || !r.pp || !r.headP) break;
+      const dx = Math.abs(r.pp.x - r.headP.x),
+        dz = Math.abs(r.pp.z - r.headP.z);
+      if (dx > 0.5 * dz || tour === 4) break;
+      degager();
     }
     const fige = !!(mort.rag && !mort.rag.rag);
     const bassin =
