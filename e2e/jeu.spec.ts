@@ -4279,3 +4279,178 @@ test("l'ancienne adresse du jeu mène à la nouvelle", async ({ request }) => {
     expect(new URL(res.headers()["location"], "http://x").pathname).toBe(CHEMIN_JEU);
   }
 });
+
+// Des vagues sur les fleuves : le vent lève sur le Rhône une mer à la mesure de l'eau libre qu'il
+// a devant lui (le long du fleuve, quelques centaines de mètres : plus haute qu'un vent de travers),
+// plus forte contre le courant (le vent du sud) qu'avec lui (la bise). Un hors-bord qui passe laisse
+// un sillage qui gagne la rive en quelques secondes et revient des quais. Un bateau laissé moteur
+// coupé dérive sous le vent, au-delà du courant.
+test("le vent lève des vagues sur le Rhône, plus fortes contre le courant, et un hors-bord y laisse un sillage", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Cadre = {
+      at(u: number): {
+        x: number;
+        z: number;
+        tx: number;
+        tz: number;
+        nx: number;
+        nz: number;
+        wl: number;
+        wr: number;
+      };
+      point(u: number, d: number): { x: number; z: number; heading: number };
+      project(x: number, z: number): { u: number; d: number };
+    };
+    type Bateau = {
+      x: number;
+      z: number;
+      vx: number;
+      vz: number;
+      heading: number;
+      driver: unknown;
+      ai: unknown;
+      removed?: boolean;
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      wind: { set(U: number | null, a?: number, sig?: number): void };
+      waves: {
+        riv: {
+          r: { u0: number; u1: number; flow: number; frame: Cadre };
+          hs: number;
+          init: boolean;
+          sets: unknown[];
+        }[];
+        height(x: number, z: number): number;
+        wakeAt(x: number, z: number): number;
+        reset(): void;
+        stats: { emitted: number; bounces: number };
+      };
+      river: {
+        addBoat(genre: string, x: number, z: number, cap: number): Bateau;
+        removeBoat(b: Bateau): void;
+        boats: Bateau[];
+        flowAt(x: number, z: number): { x: number; z: number };
+      };
+      player: { x: number; z: number };
+      bodies: { ready: boolean; broken?: boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const pas = async (n: number, f?: () => void) => {
+      for (let i = 0; i < n; i++) {
+        if (f) f();
+        jeu.update(1 / 60);
+        if (i % 30 === 0) await pause();
+      }
+    };
+    const W = jeu.waves,
+      R = jeu.river,
+      rh = W.riv[0].r,
+      F = rh.frame;
+    const u = (rh.u0 + rh.u1) / 2,
+      f = F.at(u),
+      mid = (f.wr - f.wl) / 2,
+      M = F.point(u, mid);
+    // Le joueur sur le quai, la rive la plus proche.
+    const quai = F.point(u, f.wr + 3);
+    jeu.player.x = quai.x;
+    jeu.player.z = quai.z;
+    for (const b of [...R.boats]) if (Math.hypot(b.x - M.x, b.z - M.z) < 400) R.removeBoat(b);
+    // Une mer pour un vent (roof U, soufflant vers a), mesurée au milieu du fleuve : 4 écarts types.
+    const mer = async (U: number, a: number) => {
+      jeu.wind.set(U, a, 0.3);
+      for (const s of W.riv) {
+        s.init = false;
+        s.sets.length = 0;
+      }
+      W.reset();
+      await pas(30);
+      let n = 0,
+        s1 = 0,
+        s2 = 0;
+      for (let i = 0; i < 360; i++) {
+        jeu.update(1 / 60);
+        if (i % 30 === 0) await pause();
+        if (i % 3 === 0) {
+          const h = W.height(M.x, M.z);
+          n++;
+          s1 += h;
+          s2 += h * h;
+        }
+      }
+      return { hs: W.riv[0].hs, mesure: 4 * Math.sqrt(s2 / n - (s1 / n) ** 2) };
+    };
+    // (le fleuve court vers +z : la bise souffle vers +z, le vent du sud vers −z, le vent d'ouest vers +x)
+    const bise = await mer(8, Math.PI / 2);
+    const sud = await mer(8, -Math.PI / 2);
+    const travers = await mer(8, 0);
+    // Un hors-bord à 9 m/s au milieu du fleuve, sans vent ; le sillage mesuré à 25 m sur le côté.
+    jeu.wind.set(0.4, 0, 0.1);
+    W.reset();
+    const depart = F.point(u - 140, mid),
+      cap = Math.atan2(f.tx, f.tz);
+    const b = R.addBoat("horsbord", depart.x, depart.z, cap);
+    b.driver = null;
+    b.ai = { kind: "aucun" };
+    const fl = R.flowAt(b.x, b.z);
+    const sonde = F.point(u, mid + 25);
+    let haut = 0,
+      bas = 0;
+    const emis0 = W.stats.emitted,
+      rebonds0 = W.stats.bounces;
+    await pas(60 * 34, () => {
+      b.heading = cap;
+      b.vx = f.tx * 9 + fl.x;
+      b.vz = f.tz * 9 + fl.z;
+      const h = W.wakeAt(sonde.x, sonde.z);
+      haut = Math.max(haut, h);
+      bas = Math.min(bas, h);
+    });
+    R.removeBoat(b);
+    // Un bateau moteur coupé, vent de travers de 9 m/s : il dérive sous le vent (vers +x).
+    jeu.wind.set(9, 0, 0.2);
+    const c = R.addBoat("semirigide", M.x, M.z, cap);
+    c.driver = null;
+    c.ai = { kind: "aucun" };
+    const x0 = c.x;
+    await pas(60 * 15);
+    const derive = (c.x - x0 - fl.x * 0.4 * 15) / 15;
+    R.removeBoat(c);
+    jeu.wind.set(null);
+    return {
+      bise,
+      sud,
+      travers,
+      sillage: haut - bas,
+      paquets: W.stats.emitted - emis0,
+      rebonds: W.stats.bounces - rebonds0,
+      derive,
+    };
+  });
+  const info = JSON.stringify(essai);
+  // (8 m/s sur les toits, quelques centaines de mètres de fleuve : 6 à 15 cm)
+  expect(essai.bise.hs, info).toBeGreaterThan(0.05);
+  expect(essai.bise.hs, info).toBeLessThan(0.2);
+  expect(essai.bise.mesure, info).toBeGreaterThan(0.04);
+  expect(essai.sud.hs, info).toBeGreaterThan(essai.bise.hs * 1.1);
+  expect(essai.travers.hs, info).toBeLessThan(essai.bise.hs * 0.8);
+  expect(essai.sillage, info).toBeGreaterThan(0.06);
+  expect(essai.sillage, info).toBeLessThan(0.8);
+  expect(essai.paquets, info).toBeGreaterThan(20);
+  expect(essai.derive, info).toBeGreaterThan(0.12);
+  expect(essai.derive, info).toBeLessThan(1.2);
+});
