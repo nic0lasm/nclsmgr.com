@@ -3676,6 +3676,153 @@ test("le souffle d'un hélicoptère soulève la poussière, chasse les passants 
   if (essai.legers) expect(essai.renverses, info).toBeGreaterThanOrEqual(1);
 });
 
+// Le vent de Lyon : la bise ou le vent du sud soufflent par rafales qui courent sur la ville.
+// Dans la rue, une part du vent des toits (moins entre deux façades, presque tout sur une place) ;
+// les cimes se couchent sous le vent, les feuilles mortes et les papiers glissent, sautent et
+// s'envolent, une rafale d'orage renverse les chaises d'une terrasse et retourne les parapluies.
+test("le vent de Lyon couche les cimes, fait voler feuilles et papiers, renverse une chaise et retourne un parapluie", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Objet = { x: number; z: number; kind: string; down: boolean; off?: boolean };
+    type Vent = { x: number; y: number; z: number; u: number };
+    type Papier = { fly: boolean; gone: boolean } | null;
+    type Passant = {
+      x: number;
+      z: number;
+      umbrellaK: number;
+      h: { umbrella?: { visible: boolean; userData: { inside?: boolean } } };
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      wind: {
+        set(U: number | null, a?: number, sig?: number): void;
+        at(x: number, y: number, z: number): Vent;
+        here: number;
+        lit: { list: Papier[] } | null;
+        fx: { uWindD: { value: { z: number } } };
+        stats: { tipped: number; lifted: number; kicked: number; inverted: number; litter: number };
+      };
+      weather: { setMode(m: string): void; rain: number; overcast: number };
+      world: { furniture: { knockables: Objet[] }; knockExtra?: { items: Objet[] } };
+      peds: { spawnCiv(x: number, z: number): Passant | null };
+      player: { x: number; z: number };
+      bodies: { ready: boolean; broken?: boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const pluie = { on: false };
+    const pas = async (n: number) => {
+      for (let i = 0; i < n; i++) {
+        if (pluie.on) {
+          jeu.weather.rain = 0.8;
+          jeu.weather.overcast = 1;
+        }
+        jeu.update(1 / 60);
+        if (i % 30 === 0) await pause();
+      }
+    };
+    const W = jeu.wind,
+      pl = jeu.player;
+    const volent = () => (W.lit ? W.lit.list.filter((o) => o && !o.gone && o.fly).length : 0);
+    const papiers = () => (W.lit ? W.lit.list.filter((o) => o && !o.gone).length : 0);
+    // 1. Un jour calme : une brise, les papiers restent par terre.
+    W.set(1.5, Math.PI / 2, 0.3);
+    await pas(240);
+    const calme = { ici: W.here, cimes: W.fx.uWindD.value.z, papiers: papiers(), volent: volent() };
+    // 2. Un coup de vent du nord (bise forte) : rafales le long d'une ligne de 200 m.
+    W.set(14, Math.PI / 2, 0.42);
+    const leves0 = W.stats.lifted;
+    await pas(240);
+    let fort = 0,
+      faible = 1e9;
+    for (let k = -100; k <= 100; k += 4) {
+      const u = W.at(pl.x + k * 0.3, 1.5, pl.z + k).u;
+      fort = Math.max(fort, u);
+      faible = Math.min(faible, u);
+    }
+    const bise = {
+      ici: W.here,
+      cimes: W.fx.uWindD.value.z,
+      fort,
+      faible,
+      leves: W.stats.lifted - leves0,
+      volent: volent(),
+    };
+    // 3. Une terrasse (ou ce qui tient debout sans être fixé) dans une rafale d'orage.
+    const legers = ["chair", "table", "parasol", "bucket", "bloom", "fruit"];
+    const tous = jeu.world.furniture.knockables
+      .concat(jeu.world.knockExtra ? jeu.world.knockExtra.items : [])
+      .filter((o) => legers.includes(o.kind) && !o.down && !o.off);
+    let cible: Objet | null = null,
+      mieux = 0;
+    for (const o of tous) {
+      let n = 0;
+      for (const q of tous) if (Math.abs(q.x - o.x) < 5 && Math.abs(q.z - o.z) < 5) n++;
+      if (n > mieux) {
+        mieux = n;
+        cible = o;
+      }
+    }
+    let renverses = 0;
+    W.set(20, Math.PI / 2, 0.45);
+    if (cible) {
+      const proches = tous.filter((q) => Math.hypot(q.x - cible!.x, q.z - cible!.z) < 12);
+      pl.x = cible.x + 8;
+      pl.z = cible.z;
+      await pas(360);
+      renverses = proches.filter((q) => q.down).length;
+    }
+    // 4. Des passants sous la pluie, parapluie ouvert, pris dans la rafale.
+    jeu.weather.setMode("pluie");
+    pluie.on = true;
+    W.set(2, Math.PI / 2, 0.3);
+    const gens: Passant[] = [];
+    for (let i = 0; i < 8; i++) {
+      const p = jeu.peds.spawnCiv(
+        pl.x + Math.sin(i * 0.8) * (3 + i),
+        pl.z + Math.cos(i * 0.8) * (3 + i),
+      );
+      if (p) {
+        p.umbrellaK = 0;
+        gens.push(p);
+      }
+    }
+    await pas(120);
+    const ouverts = gens.filter((p) => p.h.umbrella && p.h.umbrella.visible).length;
+    const retournes0 = W.stats.inverted;
+    W.set(22, Math.PI / 2, 0.45);
+    await pas(360);
+    const retournes = W.stats.inverted - retournes0;
+    W.set(null);
+    pluie.on = false;
+    jeu.weather.setMode("auto");
+    return { calme, bise, legers: tous.length, renverses, ouverts, retournes, stats: W.stats };
+  });
+  const info = JSON.stringify(essai);
+  expect(essai.calme.cimes, info).toBeLessThan(2);
+  expect(essai.calme.papiers, info).toBeGreaterThan(5);
+  expect(essai.calme.volent, info).toBeLessThan(3);
+  // (sur une place, ~70 % des 14 m/s des toits ; les rafales le double des accalmies)
+  expect(essai.bise.cimes, info).toBeGreaterThan(10);
+  expect(essai.bise.ici, info).toBeGreaterThan(3);
+  expect(essai.bise.fort, info).toBeGreaterThan(essai.bise.faible * 1.8);
+  expect(essai.bise.leves, info).toBeGreaterThan(5);
+  if (essai.legers) expect(essai.renverses, info).toBeGreaterThanOrEqual(1);
+  if (essai.ouverts) expect(essai.retournes, info).toBeGreaterThanOrEqual(1);
+});
+
 // Des balles dans un arbre : elles rencontrent le tronc à sa vraie grosseur (avant, une boîte
 // invisible d'un mètre les arrêtait en l'air à côté d'un tronc mince, avec la poussière et le bruit
 // de la pierre, et tout passait au-dessus de 3 m). Une balle tirée à 45 cm du tronc passe ; celle
