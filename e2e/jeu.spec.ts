@@ -4454,3 +4454,197 @@ test("le vent lève des vagues sur le Rhône, plus fortes contre le courant, et 
   expect(essai.derive, info).toBeGreaterThan(0.12);
   expect(essai.derive, info).toBeLessThan(1.2);
 });
+
+test("une voiture lancée dans une flaque l'éclabousse sur le passant, l'eau la ralentit et elle y freine plus long", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Voiture = {
+      x: number;
+      z: number;
+      heading: number;
+      speed: number;
+      isBoat?: boolean;
+      driver?: unknown;
+      pud?: { any: boolean; k: Float32Array } | null;
+    };
+    type Rect = { x0: number; x1: number; z0: number; z1: number; h: number };
+    type Passant = {
+      x: number;
+      z: number;
+      state: string;
+      timer: number;
+      persistent: boolean;
+      splashAt?: number;
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      removeVehicle(v: Voiture): void;
+      input: { down: Set<string> };
+      vehicles: Voiture[];
+      weather: { setMode(m: string): void; wet: number; rain: number };
+      puddles: {
+        test: Rect[] | null;
+        depth(x: number, z: number): number;
+        stats: { drops: number; lift: number; drag: number };
+      };
+      peds: { spawnCiv(x: number, z: number): Passant; list: Passant[] };
+      player: {
+        x: number;
+        z: number;
+        enterVehicle(v: Voiture): void;
+        exitVehicle(force?: boolean): void;
+        vehicle: unknown;
+      };
+      bodies: { ready: boolean; broken?: boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const P = jeu.puddles,
+      M = jeu.weather;
+    M.setMode("nuageux");
+    // Les vraies flaques : sur la rue droite de x = 14,5 (250 m vers le nord), une chaussée
+    // détrempée en a, une chaussée sèche aucune.
+    const flaques = (mouille: number) => {
+      M.wet = mouille;
+      M.rain = 0;
+      jeu.update(1 / 60);
+      M.wet = mouille;
+      let n = 0,
+        dans = 0;
+      for (let z = -377; z < -150; z += 0.5)
+        for (const x of [13.2, 14.5, 15.8]) {
+          n++;
+          if (P.depth(x, z) > 0.005) dans++;
+        }
+      return dans / n;
+    };
+    const detrempee = flaques(1),
+      seche = flaques(0);
+    M.wet = 0.2;
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    // Une berline lancée vers le nord ; de l'eau posée devant elle (rectangles), z0 l'entrée.
+    const lancer = async (
+      kmh: number,
+      eau: Rect[],
+      freiner: boolean,
+      garder: (v: Voiture) => void,
+    ) => {
+      if (jeu.player.vehicle) jeu.player.exitVehicle(true);
+      for (const v of [...jeu.vehicles])
+        if (!v.isBoat && Math.abs(v.x - 14.5) < 12 && v.z > -390 && v.z < -120)
+          jeu.removeVehicle(v);
+      const v = new Modele("berline", 14.5, -377.5, 0);
+      jeu.addVehicle(v);
+      jeu.player.x = 12;
+      jeu.player.z = -377.5;
+      jeu.player.enterVehicle(v);
+      for (let i = 0; i < 20; i++) jeu.update(1 / 30);
+      P.test = eau;
+      let entre: { x: number; z: number; heading: number; v: number } | null = null,
+        arret = -1,
+        apres = -1;
+      for (let i = 0; i < 1500; i++) {
+        jeu.input.down.delete("KeyW");
+        jeu.input.down.delete("KeyS");
+        jeu.input.down.delete("KeyA");
+        jeu.input.down.delete("KeyD");
+        if (!entre && v.speed * 3.6 < kmh) jeu.input.down.add("KeyW");
+        // (le conducteur tient sa ligne : écart prévu dans 0,8 s)
+        const prevu = v.x - 14.5 + Math.sin(v.heading) * v.speed * 0.8;
+        if (!entre && v.speed > 3 && Math.abs(prevu) > 0.08)
+          jeu.input.down.add(prevu > 0 ? "KeyD" : "KeyA");
+        if (!entre && v.z > -262) entre = { x: v.x, z: v.z, heading: v.heading, v: v.speed * 3.6 };
+        if (entre && freiner) jeu.input.down.add("KeyS");
+        jeu.update(1 / 60);
+        garder(v);
+        if (i % 30 === 0) await pause();
+        if (entre && freiner && v.speed < 0.3) {
+          arret = v.z - entre.z;
+          break;
+        }
+        if (entre && !freiner && v.z > entre.z + 26) {
+          apres = v.speed * 3.6;
+          break;
+        }
+      }
+      jeu.input.down.clear();
+      P.test = null;
+      return { v, entre: entre!, arret, perte: entre!.v - apres };
+    };
+    // 1. 20 m de 15 mm d'eau en travers de la rue, abordés à 70 km/h en roue libre, un passant
+    // au bord.
+    const passant = jeu.peds.spawnCiv(17.1, -255);
+    passant.state = "idle";
+    passant.timer = 99;
+    // (posté là pour l'essai : la foule ne le rappelle pas, même loin du héros)
+    passant.persistent = true;
+    const gouttes0 = P.stats.drops;
+    let leve = 0,
+      trainee = 0;
+    const flaque = await lancer(
+      70,
+      [{ x0: 10, x1: 19, z0: -258, z1: -238, h: 0.015 }],
+      false,
+      () => {
+        leve = Math.max(leve, P.stats.lift);
+        trainee = Math.max(trainee, P.stats.drag);
+      },
+    );
+    const gouttes = P.stats.drops - gouttes0;
+    // (sans eau : la même course, ce que la voiture perd seule)
+    const temoin = await lancer(70, [], false, () => {});
+    // 2. Freinage de 90 km/h à l'arrêt : sur chaussée mouillée, puis dans 15 mm d'eau (les pneus
+    // flottent : à 90 km/h il ne leur reste qu'un cinquième de leur adhérence).
+    const sec = await lancer(90, [], true, () => {});
+    let flotte = 1;
+    const eau = await lancer(90, [{ x0: 10, x1: 19, z0: -265, z1: -100, h: 0.015 }], true, (v) => {
+      if (v.pud && v.pud.any) flotte = Math.min(flotte, ...v.pud.k);
+    });
+    return {
+      detrempee,
+      seche,
+      gouttes,
+      leve,
+      trainee,
+      arrose: passant.splashAt != null,
+      perteEau: flaque.perte,
+      perteSec: temoin.perte,
+      freinSec: sec.arret,
+      freinEau: eau.arret,
+      flotte,
+      vitesses: [flaque.entre.v, temoin.entre.v, sec.entre.v, eau.entre.v],
+    };
+  });
+  const info = JSON.stringify(essai);
+  expect(essai.detrempee, info).toBeGreaterThan(0.03);
+  expect(essai.detrempee, info).toBeLessThan(0.5);
+  expect(essai.seche, info).toBe(0);
+  expect(essai.gouttes, info).toBeGreaterThan(80);
+  expect(essai.leve, info).toBeGreaterThan(0.3);
+  expect(essai.trainee, info).toBeGreaterThan(300);
+  expect(essai.arrose, info).toBe(true);
+  // (l'eau chassée par les pneus emporte leur élan, même si le frein moteur passe moins bien par des
+  // pneus qui flottent : un peu plus d'un km/h perdu de plus sur 20 m)
+  expect(essai.perteEau - essai.perteSec, info).toBeGreaterThan(0.6);
+  expect(essai.freinSec, info).toBeGreaterThan(10);
+  expect(essai.flotte, info).toBeLessThan(0.35);
+  expect(essai.freinEau, info).toBeGreaterThan(essai.freinSec * 1.05);
+});
