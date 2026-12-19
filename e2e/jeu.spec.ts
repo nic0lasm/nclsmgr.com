@@ -4648,3 +4648,184 @@ test("une voiture lancée dans une flaque l'éclabousse sur le passant, l'eau la
   expect(essai.flotte, info).toBeLessThan(0.35);
   expect(essai.freinEau, info).toBeGreaterThan(essai.freinSec * 1.05);
 });
+
+test("sur le gravier de Bellecour une voiture freine plus long, creuse des ornières et soulève gravillons et poussière, sans gomme noire", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Voiture = {
+      x: number;
+      z: number;
+      heading: number;
+      speed: number;
+      isBoat?: boolean;
+      driver?: unknown;
+      surf?: { any: boolean; k: Float32Array } | null;
+    };
+    type Rect = { x0: number; x1: number; z0: number; z1: number; s: number };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      removeVehicle(v: Voiture): void;
+      input: { down: Set<string> };
+      vehicles: Voiture[];
+      grid: { type(x: number, z: number): number; blocked(x: number, z: number): boolean };
+      weather: { setMode(m: string): void; wet: number; rain: number };
+      surfaces: {
+        test: Rect[] | null;
+        at(x: number, z: number): number;
+        squeal: number;
+        rutN?: number;
+        stats: { chips: number; dust: number; ruts: number };
+      };
+      effects: { skidI?: number };
+      peds: { list: { x: number; z: number }[] };
+      player: {
+        x: number;
+        z: number;
+        enterVehicle(v: Voiture): void;
+        exitVehicle(force?: boolean): void;
+        vehicle: unknown;
+      };
+      bodies: { ready: boolean; broken?: boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const S = jeu.surfaces,
+      M = jeu.weather;
+    M.setMode("soleil");
+    M.wet = 0;
+    M.rain = 0;
+    // Le sol réel sous les roues : la chaussée, le gravier et les pelouses de Bellecour.
+    const vus = [0, 0, 0, 0, 0, 0];
+    for (let x = -330; x < 30; x += 3)
+      for (let z = 420; z < 680; z += 3) vus[Math.max(0, S.at(x, z))]++;
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    // 1. Freinage de 60 km/h à l'arrêt sur la rue droite de x = 14,5 : asphalte, puis gravier
+    // posé sur la chaussée (rectangle d'essai).
+    const freiner = async (sol: number | null) => {
+      if (jeu.player.vehicle) jeu.player.exitVehicle(true);
+      for (const v of [...jeu.vehicles])
+        if (!v.isBoat && Math.abs(v.x - 14.5) < 12 && v.z > -390 && v.z < -120)
+          jeu.removeVehicle(v);
+      const v = new Modele("berline", 14.5, -377.5, 0);
+      jeu.addVehicle(v);
+      jeu.player.x = 12;
+      jeu.player.z = -377.5;
+      jeu.player.enterVehicle(v);
+      for (let i = 0; i < 20; i++) jeu.update(1 / 30);
+      S.test = sol == null ? null : [{ x0: 8, x1: 21, z0: -300, z1: -100, s: sol }];
+      let entre = -1e9,
+        arret = -1,
+        prise = 1;
+      for (let i = 0; i < 1500; i++) {
+        // La circulation qui s'engage dans la rue pendant l'essai en est retirée.
+        if (i % 10 === 0)
+          for (const o of [...jeu.vehicles])
+            if (
+              o !== v &&
+              !o.isBoat &&
+              Math.abs(o.x - 14.5) < 12 &&
+              o.z > v.z - 20 &&
+              o.z < v.z + 80
+            )
+              jeu.removeVehicle(o);
+        jeu.input.down.clear();
+        if (entre < -1e8 && v.speed * 3.6 < 60) jeu.input.down.add("KeyW");
+        const prevu = v.x - 14.5 + Math.sin(v.heading) * v.speed * 0.8;
+        if (entre < -1e8 && v.speed > 3 && Math.abs(prevu) > 0.08)
+          jeu.input.down.add(prevu > 0 ? "KeyD" : "KeyA");
+        if (entre < -1e8 && v.z > -262) entre = v.z;
+        if (entre > -1e8) jeu.input.down.add("KeyS");
+        jeu.update(1 / 60);
+        if (v.surf && v.surf.any) prise = Math.min(prise, ...v.surf.k);
+        if (i % 30 === 0) await pause();
+        if (entre > -1e8 && v.speed < 0.3) {
+          arret = v.z - entre;
+          break;
+        }
+      }
+      jeu.input.down.clear();
+      S.test = null;
+      return { arret, prise };
+    };
+    const asphalte = await freiner(null);
+    const gravier = await freiner(4);
+    // 2. Un tête-à-queue sur place (frein à main et accélérateur) sur le vrai gravier de la place.
+    const libre = (x: number, z: number) => jeu.grid.type(x, z) === 5 && !jeu.grid.blocked(x, z);
+    let C: [number, number] | null = null;
+    for (let x = -330; x < 30 && !C; x += 4)
+      for (let z = 420; z < 680 && !C; z += 4) {
+        let ok = S.at(x, z) === 4;
+        for (let dx = -14; dx <= 14 && ok; dx += 2)
+          for (let dz = -14; dz <= 14 && ok; dz += 2) if (!libre(x + dx, z + dz)) ok = false;
+        if (ok) C = [x, z];
+      }
+    if (!C) return { vus, asphalte, gravier, place: null };
+    if (jeu.player.vehicle) jeu.player.exitVehicle(true);
+    for (const v of [...jeu.vehicles])
+      if (!v.isBoat && Math.hypot(v.x - C[0], v.z - C[1]) < 40) jeu.removeVehicle(v);
+    for (const p of jeu.peds.list) if (Math.hypot(p.x - C[0], p.z - C[1]) < 20) p.x += 200;
+    const v = new Modele("sportive", C[0], C[1], Math.PI / 2);
+    jeu.addVehicle(v);
+    jeu.player.x = v.x;
+    jeu.player.z = v.z;
+    jeu.player.enterVehicle(v);
+    for (let i = 0; i < 20; i++) jeu.update(1 / 30);
+    const s0 = { ...S.stats },
+      gomme0 = jeu.effects.skidI ?? 0;
+    let crisse = 1;
+    for (let i = 0; i < 200; i++) {
+      jeu.input.down.clear();
+      jeu.input.down.add("KeyW");
+      jeu.input.down.add("Space");
+      jeu.input.down.add("KeyA");
+      jeu.update(1 / 60);
+      if (i > 30) crisse = Math.min(crisse, S.squeal);
+      if (i % 30 === 0) await pause();
+    }
+    jeu.input.down.clear();
+    return {
+      vus,
+      asphalte,
+      gravier,
+      place: C,
+      ornieres: S.stats.ruts - s0.ruts,
+      gravillons: S.stats.chips - s0.chips,
+      poussiere: S.stats.dust - s0.dust,
+      gomme: (jeu.effects.skidI ?? 0) - gomme0,
+      crisse,
+    };
+  });
+  const info = JSON.stringify(essai);
+  // (asphalte, gravier, pelouse : tous lus sous les roues dans le quartier de Bellecour)
+  expect(essai.vus[0], info).toBeGreaterThan(200);
+  expect(essai.vus[4], info).toBeGreaterThan(200);
+  expect(essai.vus[5], info).toBeGreaterThan(50);
+  expect(essai.asphalte.arret, info).toBeGreaterThan(10);
+  expect(essai.gravier.prise, info).toBeLessThan(0.8);
+  expect(essai.gravier.arret, info).toBeGreaterThan(essai.asphalte.arret * 1.15);
+  expect(essai.place, info).not.toBeNull();
+  expect(essai.ornieres, info).toBeGreaterThan(20);
+  expect(essai.gravillons, info).toBeGreaterThan(20);
+  expect(essai.poussiere, info).toBeGreaterThan(5);
+  // (ni marques noires ni crissement sur le gravier)
+  expect(essai.gomme, info).toBe(0);
+  expect(essai.crisse, info).toBe(0);
+});
