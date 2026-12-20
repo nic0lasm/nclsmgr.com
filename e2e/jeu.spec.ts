@@ -1,6 +1,22 @@
 import { expect, test } from "@playwright/test";
 import { ANCIEN_CHEMIN_JEU, CHEMIN_JEU } from "../src/lib/jeu";
 
+// Le jeu suit le vrai calendrier : un matin de décembre, la nuit rejouée au chargement laisse du
+// givre, voire du verglas, sous les roues et les pieds. Les essais de physique mesurent le sol
+// sec : le sol est tenu hors gel (air libre), sauf dans l'essai du gel qui le relâche (set(null)).
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    type Gel = { set(o: Record<string, number> | null): void };
+    const t = setInterval(() => {
+      const jeu = (window as unknown as { __gtp?: { frost?: Gel } }).__gtp;
+      if (!jeu?.frost) return;
+      clearInterval(t);
+      jeu.frost.set({ road: 6, film: 0, pud: 0, rime: 0 });
+    }, 20);
+    setTimeout(() => clearInterval(t), 600_000);
+  });
+});
+
 // Page non référencée du jeu Gran Theft Praline : servie telle quelle depuis public/praline/.
 test("le jeu se charge sous une CSP stricte, sans être indexable", async ({ page }) => {
   // (le décor a grandi : Vieux Lyon, pentes et plateau ; avec le rendu logiciel de la CI le
@@ -3642,11 +3658,15 @@ test("le souffle d'un hélicoptère soulève la poussière, chasse les passants 
     const tous = jeu.world.furniture.knockables
       .concat(jeu.world.knockExtra ? jeu.world.knockExtra.items : [])
       .filter((o) => legers.includes(o.kind) && !o.down && !o.off);
+    // (une terrasse d'abord : le dimanche, le plus gros groupe est le marché aux fleurs, des seaux
+    // pleins d'eau que le souffle ne renverse pas)
+    const terrasse = tous.filter((o) => ["chair", "table", "parasol"].includes(o.kind));
+    const choix = terrasse.length >= 4 ? terrasse : tous;
     let cible: Objet | null = null,
       mieux = 0;
-    for (const o of tous) {
+    for (const o of choix) {
       let n = 0;
-      for (const q of tous) if (Math.abs(q.x - o.x) < 5 && Math.abs(q.z - o.z) < 5) n++;
+      for (const q of choix) if (Math.abs(q.x - o.x) < 5 && Math.abs(q.z - o.z) < 5) n++;
       if (n > mieux) {
         mieux = n;
         cible = o;
