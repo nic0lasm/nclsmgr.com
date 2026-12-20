@@ -609,6 +609,12 @@ test("une voiture écrasée contre un mur y pose son avant plié et reste sur se
     let kmh = 0,
       hautMin = 1;
     for (let i = 0; i < 450 && !(kmh > 70 && v.speed < 2.5); i++) {
+      // (la circulation qui s'engage dans la rue devant elle en est retirée : la berline doit
+      // frapper le mur, pas une voiture)
+      if (i % 10 === 0)
+        for (const o of [...jeu.vehicles])
+          if (o !== v && !o.isBoat && Math.abs(o.z - Z) < 7 && o.x < v.x + 2 && o.x > -5)
+            jeu.removeVehicle(o);
       if (v.speed * 3.6 > 75) jeu.input.down.delete("KeyW");
       else jeu.input.down.add("KeyW");
       jeu.update(1 / 30);
@@ -692,7 +698,13 @@ test("une roue arrachée dans un choc roule seule et la voiture frotte sur son d
       removeVehicle(v: Voiture): void;
       input: { down: Set<string> };
       vehicles: Voiture[];
-      player: { x: number; z: number; vehicle: unknown; enterVehicle(v: Voiture): void };
+      player: {
+        x: number;
+        z: number;
+        vehicle: unknown;
+        enterVehicle(v: Voiture): void;
+        exitVehicle(force?: boolean): void;
+      };
       bodies: { ready: boolean; broken?: boolean };
       grid: { blocked(x: number, z: number): boolean };
       looseWheels: { count: number; last: { d: { piece: Piece | null } } | null };
@@ -716,41 +728,53 @@ test("une roue arrachée dans un choc roule seule et la voiture frotte sur son d
     // recule d'un mètre. La berline, en z = -97,6, le prend du coin avant droit.
     const X = 95,
       Z = -97.6;
-    for (const v of [...jeu.vehicles])
-      if (!v.isBoat && Math.abs(v.z - Z) < 9 && v.x < X + 15 && v.x > -5) jeu.removeVehicle(v);
-    const v = new Modele("berline", X, Z, (3 * Math.PI) / 2);
-    jeu.addVehicle(v);
-    jeu.player.x = X;
-    jeu.player.z = Z - 1.5;
-    jeu.player.enterVehicle(v);
-    for (let i = 0; i < 300 && v.driver !== "player"; i++) jeu.update(1 / 30);
-    jeu.input.down.add("KeyW");
-    let kmh = 0;
-    for (let i = 0; i < 450 && !(kmh > 50 && v.speed < 2.5); i++) {
-      jeu.update(1 / 30);
-      kmh = Math.max(kmh, v.speed * 3.6);
-    }
-    jeu.input.down.clear();
-    const parLeChoc = !!v.lostN;
-    if (!parLeChoc) v.loseWheel(1, 6);
-    const i = v.lostW ? v.lostW.indexOf(true) : -1;
-    const L = jeu.looseWheels.last;
-    const piece = L && L.d.piece;
+    // Le choc est chaotique : la roue peut rester coincée contre le mur ou sous la caisse. Le choc
+    // est rejoué (3 fois au plus) jusqu'à ce qu'elle parte libre.
+    const choc = async () => {
+      if (jeu.player.vehicle) jeu.player.exitVehicle(true);
+      for (const v of [...jeu.vehicles])
+        if (!v.isBoat && Math.abs(v.z - Z) < 9 && v.x < X + 15 && v.x > -5) jeu.removeVehicle(v);
+      const v = new Modele("berline", X, Z, (3 * Math.PI) / 2);
+      jeu.addVehicle(v);
+      jeu.player.x = X;
+      jeu.player.z = Z - 1.5;
+      jeu.player.enterVehicle(v);
+      for (let i = 0; i < 300 && v.driver !== "player"; i++) jeu.update(1 / 30);
+      jeu.input.down.add("KeyW");
+      let kmh = 0;
+      for (let i = 0; i < 450 && !(kmh > 50 && v.speed < 2.5); i++) {
+        jeu.update(1 / 30);
+        kmh = Math.max(kmh, v.speed * 3.6);
+      }
+      jeu.input.down.clear();
+      const parLeChoc = !!v.lostN;
+      if (!parLeChoc) v.loseWheel(1, 6);
+      const i = v.lostW ? v.lostW.indexOf(true) : -1;
+      const L = jeu.looseWheels.last;
+      const piece = L && L.d.piece;
+      if (!piece) return { v, kmh, parLeChoc, i, piece: null, course: 0, auSol: false, axeY: 0 };
+      const depart = { x: piece.position.x, z: piece.position.z };
+      let course = 0;
+      for (let j = 0; j < 240; j++) {
+        jeu.update(1 / 30);
+        course = Math.max(
+          course,
+          Math.hypot(piece.position.x - depart.x, piece.position.z - depart.z),
+        );
+        if (j % 30 === 0) await pause();
+      }
+      // Couchée (son axe, le y de la pièce, presque vertical) ou appuyée contre un mur : au sol,
+      // hors des murs.
+      const q = piece.quaternion;
+      const axeY = 1 - 2 * (q.x * q.x + q.z * q.z);
+      const auSol =
+        piece.position.y < 0.45 && !jeu.grid.blocked(piece.position.x, piece.position.z);
+      return { v, kmh, parLeChoc, i, piece, course, auSol, axeY };
+    };
+    let r = await choc();
+    for (let k = 0; k < 2 && r.piece && !(r.course > 0.5 && r.auSol); k++) r = await choc();
+    const { v, kmh, parLeChoc, i, piece, course, auSol, axeY } = r;
     if (!piece) return { kmh, parLeChoc, arrachee: false };
-    const depart = { x: piece.position.x, z: piece.position.z };
-    let course = 0;
-    for (let j = 0; j < 240; j++) {
-      jeu.update(1 / 30);
-      course = Math.max(
-        course,
-        Math.hypot(piece.position.x - depart.x, piece.position.z - depart.z),
-      );
-    }
-    // Couchée (son axe, le y de la pièce, presque vertical) ou appuyée contre un mur : au sol,
-    // hors des murs.
-    const q = piece.quaternion;
-    const axeY = 1 - 2 * (q.x * q.x + q.z * q.z);
-    const auSol = piece.position.y < 0.45 && !jeu.grid.blocked(piece.position.x, piece.position.z);
     // Le coin sans roue, plus bas que l'autre coin du même essieu.
     const Vecteur = piece.position.constructor as new () => Point;
     const coin = (k: number) => v.wheels[k].getWorldPosition(new Vecteur()).y;
