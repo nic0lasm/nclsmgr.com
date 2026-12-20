@@ -1162,7 +1162,9 @@ test("une voiture saute sur la bordure du trottoir et une moto qui la prend en b
   page,
 }) => {
   test.setTimeout(240_000);
-  await page.goto(CHEMIN_JEU);
+  // Scène réglée sur un trottoir sans le mobilier du relevé de voirie (potelets, barrières) :
+  // un potelet réel arrêterait la voiture avant ce qu'elle doit percuter.
+  await page.goto(`${CHEMIN_JEU}?sanspcrs`);
   await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
   const essai = await page.evaluate(async () => {
     type Engin = {
@@ -2014,7 +2016,9 @@ test("une voiture brise une vitrine, le héros bute sur un banc, la balle touche
   page,
 }) => {
   test.setTimeout(180_000);
-  await page.goto(CHEMIN_JEU);
+  // Scène réglée sur un trottoir sans le mobilier du relevé de voirie (potelets, barrières) :
+  // un potelet réel arrêterait la voiture avant ce qu'elle doit percuter.
+  await page.goto(`${CHEMIN_JEU}?sanspcrs`);
   await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
   const essai = await page.evaluate(async () => {
     type Voiture = {
@@ -3187,7 +3191,9 @@ test("un jeune arbre plie à 35 km/h et s'arrache à 55 km/h, un platane percut�
   page,
 }) => {
   test.setTimeout(300_000);
-  await page.goto(CHEMIN_JEU);
+  // Scène réglée sur un trottoir sans le mobilier du relevé de voirie (potelets, barrières) :
+  // un potelet réel arrêterait la voiture avant ce qu'elle doit percuter.
+  await page.goto(`${CHEMIN_JEU}?sanspcrs`);
   await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
   const essai = await page.evaluate(async () => {
     type Voiture = {
@@ -3385,7 +3391,9 @@ test("une bouche d'incendie arrachée crache une colonne d'eau qui soulève pass
   page,
 }) => {
   test.setTimeout(300_000);
-  await page.goto(CHEMIN_JEU);
+  // Scène réglée sur un trottoir sans le mobilier du relevé de voirie (potelets, barrières) :
+  // un potelet réel arrêterait la voiture avant ce qu'elle doit percuter.
+  await page.goto(`${CHEMIN_JEU}?sanspcrs`);
   await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
   const essai = await page.evaluate(async () => {
     type Voiture = {
