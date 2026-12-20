@@ -4629,6 +4629,11 @@ test("une voiture lancée dans une flaque l'éclabousse sur le passant, l'eau la
           jeu.input.down.add(prevu > 0 ? "KeyD" : "KeyA");
         if (!entre && v.z > -262) entre = { x: v.x, z: v.z, heading: v.heading, v: v.speed * 3.6 };
         if (entre && freiner) jeu.input.down.add("KeyS");
+        // (la circulation qui entre dans la rue devant elle en est retirée : un choc l'arrêtait)
+        if (i % 10 === 0)
+          for (const o of [...jeu.vehicles])
+            if (o !== v && !o.isBoat && Math.abs(o.x - 14.5) < 8 && o.z > v.z - 6 && o.z < v.z + 80)
+              jeu.removeVehicle(o);
         jeu.update(1 / 60);
         garder(v);
         if (i % 30 === 0) await pause();
