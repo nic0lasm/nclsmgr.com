@@ -5299,3 +5299,209 @@ test("sous la neige les pelouses blanchissent avant la chaussée, une voiture y 
   expect(essai.profonde.metres, info).toBeLessThan(essai.nue.metres * 0.75);
   expect(essai.profonde.pas, info).toBeGreaterThan(4);
 });
+
+test("à l'aube de décembre les pare-brise des voitures garées sont givrés par 2,5 °C quand la rue ne l'est pas, le dégivrage les dégage par le bas et les essuie-glaces chassent la neige et la pluie", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Vitres = {
+      rime: number;
+      def: number;
+      rear: number;
+      snow: number;
+      wiped: number;
+      water: number;
+      on: boolean;
+    };
+    type Voiture = {
+      x: number;
+      z: number;
+      vx: number;
+      vz: number;
+      isBoat?: boolean;
+      parked?: boolean;
+      snowC?: number;
+      gz?: Vitres | null;
+      wipeHz?: number;
+      wipeAmp?: number;
+    };
+    type Site = { road: number; rime: number; glass: number; rimeV: number };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      removeVehicle(v: Voiture): void;
+      vehicles: Voiture[];
+      sky: { date: Date; time: number };
+      weather: { setMode(m: string): void; rain: number; wet: number; overcast: number };
+      frost: { ta: number; sh: Site; warmed: boolean; set(o: Record<string, number> | null): void };
+      snow: { set(o: Record<string, number> | null): void };
+      glazing: { stats: { frosted: number } };
+      wind: { set(u: number | null, a?: number, sig?: number): void };
+      player: {
+        x: number;
+        z: number;
+        enterVehicle(v: Voiture): void;
+        exitVehicle(force?: boolean): void;
+        vehicle: unknown;
+      };
+      bodies: { ready: boolean; broken?: boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const F = jeu.frost,
+      M = jeu.weather,
+      N = jeu.snow;
+    // 1. Le 18 décembre à 6 h 30 après une nuit claire et calme, l'air à 2,5 °C : la nuit est
+    // rejouée (warm), la chaussée reste au-dessus de zéro, le verre des voitures garées (qui
+    // rayonne vers le ciel sans sol dessous) passe en dessous et se couvre de givre.
+    jeu.sky.date = new Date(2026, 11, 18, 12);
+    jeu.sky.time = 6.5;
+    M.setMode("soleil");
+    M.overcast = 0;
+    jeu.wind.set(0.8, 0, 0.3);
+    // (le héros au milieu de la rue de l'essai, loin des portes : les vitres suivies sont celles
+    // des voitures proches)
+    jeu.player.x = 14.5;
+    jeu.player.z = -386;
+    for (let i = 0; i < 5; i++) jeu.update(1 / 30);
+    F.set(null);
+    F.set({ ta: 2.5 });
+    F.warmed = false;
+    jeu.update(1 / 30);
+    const aube = {
+      air: F.ta,
+      chaussee: F.sh.road,
+      givreRue: F.sh.rime,
+      verre: F.sh.glass,
+      givreVerre: F.sh.rimeV,
+    };
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    const degager = () => {
+      for (const o of [...jeu.vehicles])
+        if (!o.isBoat && o !== v && Math.abs(o.x - 14.5) < 14 && o.z > -400 && o.z < -340)
+          jeu.removeVehicle(o);
+    };
+    let v: Voiture | null = null;
+    degager();
+    v = new Modele("berline", 14.5, -377.5, 0);
+    v.parked = true;
+    jeu.addVehicle(v);
+    for (let i = 0; i < 10; i++) jeu.update(1 / 30);
+    const garee = { givre: v.gz?.rime ?? 0, degivre: v.gz?.def ?? -1, dessine: !!v.gz?.on };
+    // 2. Le héros prend le volant, moteur au ralenti : l'air chaud monte du bas du pare-brise
+    // à mesure que le moteur chauffe ; les essuie-glaces restent au repos sur le givre.
+    jeu.player.x = 12;
+    jeu.player.z = -377.5;
+    jeu.player.enterVehicle(v);
+    let essuieGivre = 0;
+    const tourner = async (n: number, f?: () => void) => {
+      for (let i = 0; i < n; i++) {
+        if (i % 10 === 0) degager();
+        if (f) f();
+        v!.vx = v!.vz = 0;
+        jeu.update(1 / 60);
+        if (i % 30 === 0) await pause();
+      }
+    };
+    await tourner(600, () => {
+      essuieGivre = Math.max(essuieGivre, v!.wipeHz ?? 0);
+    });
+    const dixSecondes = {
+      degivre: v.gz?.def ?? -1,
+      givre: v.gz?.rime ?? -1,
+      lunette: v.gz?.rear ?? -1,
+    };
+    await tourner(3000);
+    const uneMinute = { degivre: v.gz?.def ?? -1, givre: v.gz?.rime ?? -1 };
+    // 3. Il neige par -1 °C, 6 cm sur la voiture : les balais tournent, dégagent leur éventail
+    // et, chargés, balaient un arc plus court ; 12 cm les retiennent davantage.
+    // (une autre voiture, restée garée sous la neige : verre froid)
+    jeu.player.exitVehicle(true);
+    jeu.removeVehicle(v);
+    M.setMode("neige");
+    F.set({ ta: -1 });
+    N.set({ fall: 0.6, car: 6 });
+    degager();
+    v = new Modele("berline", 14.5, -377.5, 0);
+    v.parked = true;
+    v.snowC = 6;
+    jeu.addVehicle(v);
+    for (let i = 0; i < 5; i++) jeu.update(1 / 30);
+    jeu.player.x = 12;
+    jeu.player.z = -377.5;
+    jeu.player.enterVehicle(v);
+    await tourner(360, () => {
+      v!.snowC = Math.max(v!.snowC ?? 0, 6);
+    });
+    const neige = {
+      essuie: v.wipeHz ?? 0,
+      arc: v.wipeAmp ?? 0,
+      balaye: v.gz?.wiped ?? 0,
+      neige: v.gz?.snow ?? 0,
+    };
+    v.snowC = 12;
+    await tourner(60, () => {
+      v!.snowC = 12;
+    });
+    const lourde = { arc: v.wipeAmp ?? 0 };
+    // 4. La pluie : les gouttes couvrent le verre et les essuie-glaces battent.
+    N.set(null);
+    N.set({ fall: 0, pave: 0, grass: 0, road: 0, wear: 0, trod: 0, roof: 0, tree: 0, car: 0 });
+    v.snowC = 0;
+    F.set({ ta: 8, road: 8, film: 0, pud: 0, rime: 0 });
+    M.setMode("pluie");
+    await tourner(240, () => {
+      M.rain = 0.6;
+    });
+    const pluie = { essuie: v.wipeHz ?? 0, eau: v.gz?.water ?? 0, dessine: !!v.gz?.on };
+    jeu.player.exitVehicle(true);
+    F.set(null);
+    N.set(null);
+    jeu.wind.set(null);
+    return { aube, garee, essuieGivre, dixSecondes, uneMinute, neige, lourde, pluie };
+  });
+  const info = JSON.stringify(essai);
+  // (au-dessus de zéro dans l'air, la rue sans givre, le verre des voitures garées sous zéro et
+  // blanc ; la voiture garée trouvée givrée, dessinée avec ses vitres)
+  expect(essai.aube.air, info).toBeGreaterThan(2);
+  expect(essai.aube.givreRue, info).toBeLessThan(0.05);
+  expect(essai.aube.verre, info).toBeLessThan(0);
+  expect(essai.aube.givreVerre, info).toBeGreaterThan(0.6);
+  expect(essai.garee.givre, info).toBeGreaterThan(0.4);
+  expect(essai.garee.degivre, info).toBe(0);
+  expect(essai.garee.dessine, info).toBe(true);
+  // (dix secondes : le bas du pare-brise seulement ; une minute : dégagé, le givre fondu ; les
+  // essuie-glaces n'ont pas tourné sur le givre)
+  expect(essai.dixSecondes.degivre, info).toBeGreaterThan(0.05);
+  expect(essai.dixSecondes.degivre, info).toBeLessThan(0.6);
+  expect(essai.dixSecondes.givre, info).toBeGreaterThan(0.4);
+  expect(essai.uneMinute.degivre, info).toBeGreaterThan(1.2);
+  expect(essai.uneMinute.givre, info).toBeLessThan(0.2);
+  expect(essai.essuieGivre, info).toBe(0);
+  // (dans la neige les balais tournent et dégagent leur éventail ; sous une couche lourde l'arc
+  // raccourcit)
+  expect(essai.neige.essuie, info).toBeGreaterThan(0);
+  expect(essai.neige.neige, info).toBeGreaterThan(3);
+  expect(essai.neige.balaye, info).toBeGreaterThan(0.6);
+  expect(essai.lourde.arc, info).toBeLessThan(essai.neige.arc * 0.8);
+  // (sous la pluie, l'eau sur le verre et les balais qui battent)
+  expect(essai.pluie.essuie, info).toBeGreaterThan(0.4);
+  expect(essai.pluie.eau, info).toBeGreaterThan(0.9);
+  expect(essai.pluie.dessine, info).toBe(true);
+});
