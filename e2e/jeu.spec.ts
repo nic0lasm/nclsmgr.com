@@ -5518,3 +5518,189 @@ test("à l'aube de décembre les pare-brise des voitures garées sont givrés pa
   expect(essai.pluie.eau, info).toBeGreaterThan(0.9);
   expect(essai.pluie.dessine, info).toBe(true);
 });
+
+test("par un matin froid et humide les pots d'échappement fument blanc, un moteur froid fume même par 16 °C, le vent emporte le nuage et une voiture électrique n'en a pas", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Pot = { pt: string | null; w: number; on: boolean; vis: number };
+    type Voiture = {
+      x: number;
+      z: number;
+      vx: number;
+      vz: number;
+      isBoat?: boolean;
+      parked?: boolean;
+      playerOwned?: boolean;
+      ex?: Pot;
+    };
+    type Nuage = { n: number; pos: Float32Array };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      removeVehicle(v: Voiture): void;
+      vehicles: Voiture[];
+      sky: { date: Date; time: number };
+      weather: { setMode(m: string): void; rain: number; wet: number; overcast: number };
+      frost: { set(o: Record<string, number> | null): void };
+      exhaust: {
+        set(o: Record<string, number> | null): void;
+        meet(v: Voiture): Pot;
+        stats: { emitted: number };
+      };
+      effects: { plumes: { cloud: Nuage | null } };
+      wind: { set(u: number | null, a?: number, sig?: number): void };
+      camera: {
+        position: { set(x: number, y: number, z: number): void };
+        lookAt(x: number, y: number, z: number): void;
+      };
+      player: {
+        x: number;
+        z: number;
+        enterVehicle(v: Voiture): void;
+        exitVehicle(force?: boolean): void;
+      };
+      bodies: { ready: boolean; broken?: boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const E = jeu.exhaust;
+    jeu.sky.date = new Date(2026, 11, 18, 12);
+    jeu.sky.time = 8.5;
+    jeu.weather.setMode("nuageux");
+    jeu.weather.rain = 0;
+    jeu.wind.set(0.3, 0, 0.1);
+    jeu.player.x = 14.5;
+    jeu.player.z = -386;
+    for (let i = 0; i < 5; i++) jeu.update(1 / 30);
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    let v: Voiture | null = null;
+    const degager = () => {
+      for (const o of [...jeu.vehicles])
+        if (!o.isBoat && o !== v && Math.abs(o.x - 14.5) < 14 && o.z > -420 && o.z < -330)
+          jeu.removeVehicle(o);
+    };
+    // (la caméra derrière la voiture, qui la regarde : seuls les pots vus fument)
+    const camera = () => {
+      jeu.camera.position.set(14.5, 1.6, -386);
+      jeu.camera.lookAt(14.5, 0.5, -377.5);
+    };
+    const tourner = async (n: number, f?: () => void) => {
+      for (let i = 0; i < n; i++) {
+        if (i % 10 === 0) degager();
+        if (f) f();
+        if (v) v.vx = v.vz = 0;
+        jeu.update(1 / 60);
+        camera();
+        if (i % 30 === 0) await pause();
+      }
+    };
+    // Une voiture (essence) garée depuis la nuit, que le héros démarre.
+    const prendre = async (pt: string, chaud: boolean) => {
+      if (v) {
+        jeu.player.exitVehicle(true);
+        jeu.removeVehicle(v);
+      }
+      degager();
+      v = new Modele("berline", 14.5, -377.5, 0);
+      v.parked = true;
+      // (la voiture du héros : la prendre n'est pas un vol)
+      v.playerOwned = true;
+      jeu.addVehicle(v);
+      const s = E.meet(v);
+      s.pt = pt;
+      s.w = chaud ? 1 : 0;
+      jeu.player.x = 12;
+      jeu.player.z = -377.5;
+      jeu.player.enterVehicle(v);
+      for (let i = 0; i < 300 && !v.ex!.on; i++) await tourner(1);
+      if (chaud) v.ex!.w = 1;
+    };
+    // Les bouffées du nuage à moins de 6 m du pot : où elles sont en moyenne.
+    const nuage = () => {
+      const C = jeu.effects.plumes.cloud;
+      let n = 0,
+        dx = 0,
+        dz = 0;
+      if (C)
+        for (let i = 0; i < C.n; i++) {
+          // (le pot : à gauche sous le pare-chocs arrière, x + 0,555, z − 2,36)
+          const x = C.pos[i * 3] - (v!.x + 0.555),
+            z = C.pos[i * 3 + 2] - (v!.z - 2.36);
+          if (Math.hypot(x, z) < 6) {
+            n++;
+            dx += x;
+            dz += z;
+          }
+        }
+      return { n, dx: n ? dx / n : 0, dz: n ? dz / n : 0 };
+    };
+    const regarder = async (n: number) => {
+      const e0 = E.stats.emitted;
+      await tourner(n);
+      return { bouffees: E.stats.emitted - e0, vu: v!.ex!.vis, chaud: v!.ex!.w, ...nuage() };
+    };
+    // 1. Par 2 °C et 90 % d'humidité, moteur chaud au ralenti : un panache blanc derrière.
+    E.set({ ta: 2, rh: 0.9 });
+    jeu.frost.set({ ta: 2, road: 3, film: 0, pud: 0, rime: 0 });
+    await prendre("p", true);
+    const froid = await regarder(180);
+    // 2. Par 16 °C et 65 % : le moteur chaud ne laisse rien voir, un moteur froid fume blanc
+    // (l'eau condensée dans le silencieux) puis plus rien une fois chaud.
+    E.set({ ta: 16, rh: 0.65 });
+    jeu.frost.set({ ta: 16, road: 16, film: 0, pud: 0, rime: 0 });
+    const doux = await regarder(120);
+    await prendre("p", false);
+    const demarrage = await regarder(120);
+    await tourner(7500);
+    const chauffe = await regarder(120);
+    // 3. Par 2 °C, vent de 7 m/s vers l'est (+x) : le nuage part sous le vent.
+    E.set({ ta: 2, rh: 0.9 });
+    jeu.frost.set({ ta: 2, road: 3, film: 0, pud: 0, rime: 0 });
+    jeu.wind.set(7, 0, 0.1);
+    const vent = await regarder(150);
+    jeu.wind.set(0.3, 0, 0.1);
+    // 4. Une voiture électrique, même froide et par 2 °C : rien.
+    await prendre("e", false);
+    const electrique = await regarder(150);
+    jeu.player.exitVehicle(true);
+    E.set(null);
+    jeu.frost.set(null);
+    jeu.wind.set(null);
+    return { froid, doux, demarrage, chauffe, vent, electrique };
+  });
+  const info = JSON.stringify(essai);
+  // (par 2 °C le moteur chaud fume, les bouffées derrière la voiture)
+  expect(essai.froid.vu, info).toBeGreaterThan(0.3);
+  expect(essai.froid.bouffees, info).toBeGreaterThan(8);
+  expect(essai.froid.n, info).toBeGreaterThan(3);
+  expect(essai.froid.dz, info).toBeLessThan(0);
+  // (par 16 °C rien d'un moteur chaud ; un moteur froid fume, puis plus une fois chaud)
+  expect(essai.doux.vu, info).toBe(0);
+  expect(essai.doux.bouffees, info).toBe(0);
+  expect(essai.demarrage.vu, info).toBeGreaterThan(0.2);
+  expect(essai.demarrage.bouffees, info).toBeGreaterThan(5);
+  expect(essai.chauffe.chaud, info).toBeGreaterThan(0.9);
+  expect(essai.chauffe.bouffees, info).toBe(0);
+  // (le vent d'ouest pousse le nuage vers l'est)
+  expect(essai.vent.n, info).toBeGreaterThan(2);
+  expect(essai.vent.dx, info).toBeGreaterThan(0.4);
+  // (une voiture électrique n'a pas de pot)
+  expect(essai.electrique.bouffees, info).toBe(0);
+});
