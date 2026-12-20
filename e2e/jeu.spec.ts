@@ -4829,3 +4829,212 @@ test("sur le gravier de Bellecour une voiture freine plus long, creuse des orni�
   expect(essai.gomme, info).toBe(0);
   expect(essai.crisse, info).toBe(0);
 });
+
+test("par une nuit de gel les pelouses blanchissent de givre, une voiture freine bien plus long sur le verglas et le passant qui y court glisse et tombe", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Voiture = {
+      x: number;
+      z: number;
+      heading: number;
+      speed: number;
+      isBoat?: boolean;
+      surf?: { any: boolean; k: Float32Array } | null;
+    };
+    type Glace = {
+      x0: number;
+      x1: number;
+      z0: number;
+      z1: number;
+      t: number;
+      black?: number;
+      rime?: number;
+    };
+    type Site = {
+      road: number;
+      grass: number;
+      film: number;
+      pud: number;
+      rime: number;
+      rimeG: number;
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      addVehicle(v: Voiture): void;
+      removeVehicle(v: Voiture): void;
+      input: { down: Set<string> };
+      vehicles: Voiture[];
+      cam: { yaw: number };
+      sky: { date: Date; time: number };
+      weather: { setMode(m: string): void; wet: number; rain: number; overcast: number };
+      frost: {
+        test: Glace[] | null;
+        warmed: boolean;
+        on: boolean;
+        sh: Site;
+        air(): number;
+        set(o: Record<string, number> | null): void;
+        stats: { slips: number; falls: number };
+      };
+      player: {
+        x: number;
+        z: number;
+        y: number;
+        vx: number;
+        vz: number;
+        speed: number;
+        heading: number;
+        stamina: number;
+        health: number;
+        rag: unknown;
+        enterVehicle(v: Voiture): void;
+        exitVehicle(force?: boolean): void;
+        vehicle: unknown;
+      };
+      bodies: { ready: boolean; broken?: boolean };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    const F = jeu.frost,
+      M = jeu.weather;
+    // 1. Le 18 décembre à 6 h 30, après une nuit claire de gel : la nuit est rejouée au
+    // premier pas (refroidissement sous le ciel clair, point de givre).
+    jeu.sky.date = new Date(2026, 11, 18, 12);
+    jeu.sky.time = 6.5;
+    M.setMode("gel");
+    M.wet = 0;
+    M.rain = 0;
+    F.set(null);
+    F.warmed = false;
+    for (let i = 0; i < 10; i++) jeu.update(1 / 30);
+    const nuit = { air: F.air(), sol: F.sh.road, givre: F.sh.rime, pelouse: F.sh.rimeG, gel: F.on };
+    // Puis un sol tenu à 5 °C sans glace pour les essais : la glace n'est que dans les rectangles.
+    F.set({ ta: 5, road: 5, film: 0, pud: 0, rime: 0 });
+    M.setMode("nuageux");
+    // 2. Freinage de 40 km/h sur la rue droite de x = 14,5 : chaussée sèche, puis verglas.
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    const freiner = async (glace: boolean) => {
+      if (jeu.player.vehicle) jeu.player.exitVehicle(true);
+      for (const v of [...jeu.vehicles])
+        if (!v.isBoat && Math.abs(v.x - 14.5) < 12 && v.z > -390 && v.z < -120)
+          jeu.removeVehicle(v);
+      const v = new Modele("berline", 14.5, -377.5, 0);
+      jeu.addVehicle(v);
+      jeu.player.x = 12;
+      jeu.player.z = -377.5;
+      jeu.player.enterVehicle(v);
+      for (let i = 0; i < 20; i++) jeu.update(1 / 30);
+      F.test = glace ? [{ x0: 8, x1: 21, z0: -300, z1: -100, t: -3, black: 1 }] : null;
+      let entre = -1e9,
+        arret = -1,
+        prise = 1;
+      for (let i = 0; i < 1500; i++) {
+        // (la circulation qui s'engage dans la rue pendant l'essai en est retirée)
+        if (i % 10 === 0)
+          for (const o of [...jeu.vehicles])
+            if (
+              o !== v &&
+              !o.isBoat &&
+              Math.abs(o.x - 14.5) < 12 &&
+              o.z > v.z - 20 &&
+              o.z < v.z + 90
+            )
+              jeu.removeVehicle(o);
+        jeu.input.down.clear();
+        if (entre < -1e8 && v.speed * 3.6 < 40) jeu.input.down.add("KeyW");
+        const prevu = v.x - 14.5 + Math.sin(v.heading) * v.speed * 0.8;
+        if (entre < -1e8 && v.speed > 3 && Math.abs(prevu) > 0.08)
+          jeu.input.down.add(prevu > 0 ? "KeyD" : "KeyA");
+        if (entre < -1e8 && v.z > -262) entre = v.z;
+        if (entre > -1e8) jeu.input.down.add("KeyS");
+        jeu.update(1 / 60);
+        if (v.surf && v.surf.any) prise = Math.min(prise, ...v.surf.k);
+        if (i % 30 === 0) await pause();
+        if (entre > -1e8 && v.speed < 0.3) {
+          arret = v.z - entre;
+          break;
+        }
+      }
+      jeu.input.down.clear();
+      F.test = null;
+      return { arret, prise };
+    };
+    const sec = await freiner(false);
+    const verglas = await freiner(true);
+    if (jeu.player.vehicle) jeu.player.exitVehicle(true);
+    for (let i = 0; i < 30; i++) jeu.update(1 / 30);
+    // 3. À pied vers le nord sur la même rue verglacée : au pas il tient, en sprint il tombe.
+    const pl = jeu.player;
+    const courir = async (touches: string[]) => {
+      for (const v of [...jeu.vehicles])
+        if (!v.isBoat && Math.abs(v.x - 14.5) < 14 && v.z > -390 && v.z < -200)
+          jeu.removeVehicle(v);
+      F.test = [{ x0: 8, x1: 21, z0: -380, z1: -200, t: -3, black: 1 }];
+      pl.x = 14.5;
+      pl.z = -372;
+      pl.y = 0;
+      pl.vx = pl.vz = pl.speed = 0;
+      pl.heading = 0;
+      pl.stamina = 1;
+      pl.health = 100;
+      let tombe = false,
+        chemin = 0;
+      const z0 = pl.z;
+      for (let i = 0; i < 360 && !tombe; i++) {
+        jeu.cam.yaw = Math.PI;
+        jeu.input.down.clear();
+        for (const t of touches) jeu.input.down.add(t);
+        jeu.update(1 / 60);
+        if (pl.rag) tombe = true;
+        chemin = pl.z - z0;
+        if (i % 30 === 0) await pause();
+      }
+      jeu.input.down.clear();
+      for (let i = 0; i < 600 && pl.rag; i++) {
+        jeu.update(1 / 30);
+        if (i % 30 === 0) await pause();
+      }
+      F.test = null;
+      return { tombe, chemin };
+    };
+    const pas = await courir(["KeyW", "AltLeft"]);
+    let sprint = { tombe: false, chemin: 0 },
+      essais = 0;
+    while (!sprint.tombe && essais < 3) {
+      sprint = await courir(["KeyW", "ShiftLeft"]);
+      essais++;
+    }
+    F.set(null);
+    return { nuit, sec, verglas, pas, sprint, essais, chutes: F.stats.falls };
+  });
+  const info = JSON.stringify(essai);
+  // (une nuit de gel : l'air sous zéro, le givre sur les pelouses et la glace annoncée)
+  expect(essai.nuit.air, info).toBeLessThan(0);
+  expect(essai.nuit.gel, info).toBe(true);
+  expect(essai.nuit.pelouse, info).toBeGreaterThan(0.5);
+  // (sur le verglas les pneus n'ont plus qu'une fraction de leur prise : arrêt deux fois plus long)
+  expect(essai.sec.arret, info).toBeGreaterThan(3);
+  expect(essai.verglas.prise, info).toBeLessThan(0.35);
+  expect(essai.verglas.arret, info).toBeGreaterThan(essai.sec.arret * 2);
+  // (au pas on traverse le verglas debout, en sprint on y tombe)
+  expect(essai.pas.tombe, info).toBe(false);
+  expect(essai.pas.chemin, info).toBeGreaterThan(3);
+  expect(essai.sprint.tombe, info).toBe(true);
+});
