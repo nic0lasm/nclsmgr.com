@@ -5323,6 +5323,7 @@ test("à l'aube de décembre les pare-brise des voitures garées sont givrés pa
       vz: number;
       isBoat?: boolean;
       parked?: boolean;
+      playerOwned?: boolean;
       snowC?: number;
       gz?: Vitres | null;
       wipeHz?: number;
@@ -5401,6 +5402,8 @@ test("à l'aube de décembre les pare-brise des voitures garées sont givrés pa
     degager();
     v = new Modele("berline", 14.5, -377.5, 0);
     v.parked = true;
+    // (la voiture du héros : la prendre n'est pas un vol, sans police ni fils à brancher)
+    v.playerOwned = true;
     jeu.addVehicle(v);
     for (let i = 0; i < 10; i++) jeu.update(1 / 30);
     const garee = { givre: v.gz?.rime ?? 0, degivre: v.gz?.def ?? -1, dessine: !!v.gz?.on };
@@ -5440,6 +5443,8 @@ test("à l'aube de décembre les pare-brise des voitures garées sont givrés pa
     degager();
     v = new Modele("berline", 14.5, -377.5, 0);
     v.parked = true;
+    // (la voiture du héros : la prendre n'est pas un vol, sans police ni fils à brancher)
+    v.playerOwned = true;
     v.snowC = 6;
     jeu.addVehicle(v);
     for (let i = 0; i < 5; i++) jeu.update(1 / 30);
