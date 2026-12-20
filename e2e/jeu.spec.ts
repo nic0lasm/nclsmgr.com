@@ -13,7 +13,17 @@ test.beforeEach(async ({ page }) => {
       if (!jeu?.frost) return;
       clearInterval(t);
       jeu.frost.set({ road: 6, film: 0, pud: 0, rime: 0 });
-      jeu.snow?.set({ fall: 0, pave: 0, grass: 0, road: 0, wear: 0, trod: 0, roof: 0, tree: 0, car: 0 });
+      jeu.snow?.set({
+        fall: 0,
+        pave: 0,
+        grass: 0,
+        road: 0,
+        wear: 0,
+        trod: 0,
+        roof: 0,
+        tree: 0,
+        car: 0,
+      });
     }, 20);
     setTimeout(() => clearInterval(t), 600_000);
   });
