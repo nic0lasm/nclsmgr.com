@@ -5935,3 +5935,209 @@ test("le vent soulève les stores bannes et fait claquer leur lambrequin, le cap
   expect(essai.rideau.omega, info).toBeGreaterThan(1.5);
   expect(essai.rideau.omega, info).toBeLessThan(8);
 });
+
+test("le vent pousse les gens : dans la tempête le héros se penche et marche moins vite contre lui, les passants se penchent, un vélo laissé à lui-même dérive sous le vent de travers", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Penche = { pitch: number; roll: number };
+    type Pieton = {
+      x: number;
+      z: number;
+      removed?: boolean;
+      dead?: boolean;
+      inVehicle?: unknown;
+      wlP?: number;
+      wlR?: number;
+    };
+    type Vehicule = {
+      x: number;
+      z: number;
+      heading: number;
+      vx: number;
+      vz: number;
+      isBoat?: boolean;
+      driver?: unknown;
+      bikeLean?: number;
+      constructor: new (type: string, x: number, z: number, h: number) => Vehicule;
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      sky: { time: number };
+      weather: { setMode(m: string): void; rain: number };
+      wind: {
+        set(u: number | null, a?: number, sig?: number): void;
+        exposure(x: number, z: number): number;
+        here: number;
+      };
+      windPush: { on: boolean; stats: Record<string, number> };
+      grid: { blocked(x: number, z: number): boolean };
+      cam: { yaw: number };
+      input: { down: Set<string> };
+      bodies: { ready: boolean; broken?: boolean };
+      peds: { list: Pieton[] };
+      vehicles: Vehicule[];
+      addVehicle(v: Vehicule): void;
+      removeVehicle(v: Vehicule): void;
+      player: {
+        x: number;
+        z: number;
+        vx: number;
+        vz: number;
+        speed: number;
+        heading: number;
+        lean: Penche | null;
+        vehicle: unknown;
+        enterVehicle(v: Vehicule): void;
+        exitVehicle(): void;
+      };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      if (i % 8 === 0) await pause();
+    }
+    jeu.sky.time = 11.5;
+    jeu.weather.setMode("nuageux");
+    jeu.weather.rain = 0;
+    const W = jeu.wind,
+      P = jeu.windPush,
+      pl = jeu.player,
+      clavier = jeu.input.down;
+    const tourner = async (n: number, f?: () => void) => {
+      for (let i = 0; i < n; i++) {
+        if (f) f();
+        jeu.update(1 / 30);
+        if (i % 20 === 0) await pause();
+      }
+    };
+    // Un lieu bien ouvert au vent (une place, un quai) : 40 m libres en long et en travers.
+    let lieu: { x: number; z: number } | null = null;
+    for (let r = 0; r < 300 && !lieu; r += 6)
+      for (let a = 0; a < 6.28 && !lieu; a += 0.3) {
+        const x = pl.x + Math.cos(a) * r,
+          z = pl.z + Math.sin(a) * r;
+        if (W.exposure(x, z) < 0.9) continue;
+        let libre = true;
+        for (let d = -20; d <= 20 && libre; d += 2)
+          for (const l of [-3, 0, 3])
+            if (jeu.grid.blocked(x + l, z + d) || jeu.grid.blocked(x + d, z + l)) {
+              libre = false;
+              break;
+            }
+        if (libre) lieu = { x, z };
+      }
+    if (!lieu) throw new Error("aucun lieu ouvert au vent près du héros");
+    const L = lieu;
+    // 1. Le héros marche 4 s face à une tempête de 13 m/s (elle souffle vers le sud, +z),
+    // le vent senti ou non par les corps.
+    const marche = async (senti: boolean) => {
+      P.on = senti;
+      W.set(13, Math.PI / 2, 0.35);
+      if (pl.vehicle) pl.exitVehicle();
+      pl.x = L.x;
+      pl.z = L.z + 16;
+      pl.vx = pl.vz = 0;
+      pl.speed = 0;
+      pl.heading = Math.PI;
+      clavier.clear();
+      clavier.add("KeyW");
+      await tourner(120, () => {
+        jeu.cam.yaw = 0;
+      });
+      let v = 0,
+        pente = 0;
+      for (let i = 0; i < 60; i++) {
+        jeu.cam.yaw = 0;
+        jeu.update(1 / 30);
+        v += pl.speed;
+        pente += pl.lean ? pl.lean.pitch : 0;
+        if (i % 20 === 0) await pause();
+      }
+      clavier.clear();
+      return { v: v / 60, pente: pente / 60, vent: W.here };
+    };
+    const sansVent = await marche(false);
+    const avecVent = await marche(true);
+    // 2. Les passants autour de lui se penchent dans le vent.
+    const passants = jeu.peds.list.filter(
+      (p) => !p.removed && !p.dead && !p.inVehicle && Math.hypot(p.x - pl.x, p.z - pl.z) < 60,
+    );
+    const penches = passants.filter(
+      (p) => Math.abs(p.wlP || 0) + Math.abs(p.wlR || 0) > 0.03,
+    ).length;
+    // 3. À vélo en travers du vent (vers l'est, +x), le guidon laissé droit.
+    const Modele = jeu.vehicles.find((v) => !v.isBoat)!.constructor;
+    const velo = async (senti: boolean) => {
+      P.on = senti;
+      W.set(12, Math.PI / 2, 0.3);
+      if (pl.vehicle) pl.exitVehicle();
+      for (const v of [...jeu.vehicles])
+        if (!v.isBoat && Math.hypot(v.x - L.x, v.z - L.z) < 60) jeu.removeVehicle(v);
+      const v = new Modele("velo", L.x - 18, L.z, Math.PI / 2);
+      jeu.addVehicle(v);
+      pl.x = v.x;
+      pl.z = v.z;
+      pl.enterVehicle(v);
+      for (let i = 0; i < 300 && v.driver !== "player"; i++) jeu.update(1 / 30);
+      v.x = L.x - 18;
+      v.z = L.z;
+      v.heading = Math.PI / 2;
+      v.vx = v.vz = 0;
+      clavier.clear();
+      clavier.add("KeyW");
+      let pench = 0,
+        n = 0;
+      await tourner(105, () => {
+        if (v.bikeLean !== undefined) {
+          pench += v.bikeLean;
+          n++;
+        }
+      });
+      clavier.clear();
+      const r = { dz: v.z - L.z, dx: v.x - (L.x - 18), pench: pench / Math.max(1, n) };
+      pl.exitVehicle();
+      jeu.removeVehicle(v);
+      return r;
+    };
+    const veloSans = await velo(false);
+    const veloAvec = await velo(true);
+    P.on = true;
+    W.set(null);
+    return {
+      lieu,
+      sansVent,
+      avecVent,
+      passants: passants.length,
+      penches,
+      veloSans,
+      veloAvec,
+      stats: { ...P.stats },
+    };
+  });
+  const info = JSON.stringify(essai);
+  const e = essai;
+  // (sans le vent sur les corps : il marche droit, à son pas)
+  expect(Math.abs(e.sansVent.pente), info).toBeLessThan(0.02);
+  // (face à la tempête : penché en avant de plusieurs degrés, nettement ralenti)
+  expect(e.avecVent.pente, info).toBeGreaterThan(0.06);
+  expect(e.avecVent.pente, info).toBeLessThan(0.3);
+  expect(e.avecVent.v, info).toBeLessThan(0.88 * e.sansVent.v);
+  expect(e.avecVent.v, info).toBeGreaterThan(0.4 * e.sansVent.v);
+  // (les passants se penchent eux aussi)
+  expect(e.penches, info).toBeGreaterThan(0);
+  // (à vélo : tout droit sans le vent ; avec, le corps penche dans le vent (vers −z, côté +s du
+  // vélo qui roule vers +x) et le vélo dérive tout de même sous le vent)
+  expect(Math.abs(e.veloSans.dz), info).toBeLessThan(0.1);
+  expect(e.veloAvec.pench, info).toBeGreaterThan(0.01);
+  expect(e.veloAvec.dz, info).toBeGreaterThan(0.25);
+  expect(e.veloAvec.dx, info).toBeGreaterThan(8);
+});
