@@ -5344,6 +5344,8 @@ test("à l'aube de décembre les pare-brise des voitures garées sont givrés pa
     type Jeu = {
       renderer: { setAnimationLoop(f: null): void };
       newGame(charger: boolean): void;
+      police: { crime(...a: unknown[]): void };
+      god: boolean;
       update(dt: number): void;
       addVehicle(v: Voiture): void;
       removeVehicle(v: Voiture): void;
@@ -5371,6 +5373,10 @@ test("à l'aube de décembre les pare-brise des voitures garées sont givrés pa
       jeu.update(1 / 30);
       await pause();
     }
+    // (ni blessé ni arrêté en cours d'essai : le héros emmené, la voiture perd son conducteur et
+    // les essuie-glaces s'arrêtent)
+    jeu.god = true;
+    jeu.police.crime = () => {};
     const F = jeu.frost,
       M = jeu.weather,
       N = jeu.snow;
