@@ -3768,6 +3768,7 @@ test("le vent de Lyon couche les cimes, fait voler feuilles et papiers, renverse
     type Passant = {
       x: number;
       z: number;
+      lostUmb?: boolean;
       umbrellaK: number;
       h: { umbrella?: { visible: boolean; userData: { inside?: boolean } } };
     };
@@ -3880,10 +3881,21 @@ test("le vent de Lyon couche les cimes, fait voler feuilles et papiers, renverse
     W.set(22, Math.PI / 2, 0.45);
     await pas(360);
     const retournes = W.stats.inverted - retournes0;
+    // (la rafale peut aussi jeter le passant à terre avant : son parapluie lui échappe)
+    const arraches = gens.filter((p) => p.lostUmb).length;
     W.set(null);
     pluie.on = false;
     jeu.weather.setMode("auto");
-    return { calme, bise, legers: tous.length, renverses, ouverts, retournes, stats: W.stats };
+    return {
+      calme,
+      bise,
+      legers: tous.length,
+      renverses,
+      ouverts,
+      retournes,
+      arraches,
+      stats: W.stats,
+    };
   });
   const info = JSON.stringify(essai);
   expect(essai.calme.cimes, info).toBeLessThan(2);
@@ -3895,7 +3907,7 @@ test("le vent de Lyon couche les cimes, fait voler feuilles et papiers, renverse
   expect(essai.bise.fort, info).toBeGreaterThan(essai.bise.faible * 1.8);
   expect(essai.bise.leves, info).toBeGreaterThan(5);
   if (essai.legers) expect(essai.renverses, info).toBeGreaterThanOrEqual(1);
-  if (essai.ouverts) expect(essai.retournes, info).toBeGreaterThanOrEqual(1);
+  if (essai.ouverts) expect(essai.retournes + essai.arraches, info).toBeGreaterThanOrEqual(1);
 });
 
 // Le feu dans le vent : la fumée d'une épave en feu monte sur sa chaleur et se couche sous le vent
