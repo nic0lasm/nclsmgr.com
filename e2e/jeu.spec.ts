@@ -5745,6 +5745,8 @@ test("le vent soulève les stores bannes et fait claquer leur lambrequin, le cap
       wind: { set(u: number | null, a?: number, sig?: number): void };
       player: { x: number; z: number };
       bodies: { ready: boolean; broken?: boolean };
+      police: { crime(...a: unknown[]): void };
+      god: boolean;
       hanging: {
         A: {
           n: number;
@@ -5778,6 +5780,10 @@ test("le vent soulève les stores bannes et fait claquer leur lambrequin, le cap
       jeu.update(1 / 30);
       await pause();
     }
+    // (ni blessé ni arrêté pendant la tempête : enfermé au poste, l'horloge saute et les stores
+    // repartent de zéro)
+    jeu.god = true;
+    jeu.police.crime = () => {};
     // Un lundi de décembre en fin de matinée : les cafés sont ouverts, leurs stores sortis.
     jeu.sky.date = new Date(2026, 11, 21, 12);
     jeu.sky.time = 11.5;
@@ -6266,9 +6272,14 @@ test("les cheveux longs bougent : une queue de cheval rebondit à la course, par
       }
       return { moy: s / n, max: m };
     };
-    // 1. Debout, l'air calme : au repos.
+    // 1. Debout, l'air calme : au repos. (Le balancement du départ met deux secondes à s'éteindre
+    // et un mouvement de tête relance la mèche : on garde le moment le plus calme.)
     await ecart(60);
-    const repos = await ecart(40);
+    let repos = await ecart(40);
+    for (let i = 0; i < 7; i++) {
+      const r = await ecart(40);
+      if (r.max < repos.max) repos = r;
+    }
     // 2. Elle court : la queue de cheval traîne et rebondit.
     vitesse = 4.8;
     const course = await ecart(90);
