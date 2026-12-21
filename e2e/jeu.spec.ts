@@ -6534,3 +6534,186 @@ test("les affaires des passants : un sac se balance à la main et sous le vent, 
   // (le parapluie au sol part d'au moins 3 m sous le vent de la tempête)
   expect(e.vole, info).toBeGreaterThan(3);
 });
+
+test("sous la pluie rien ne tombe sous un store ni sous une voiture garée : le sol y reste sec, une voiture partie laisse un rectangle sec qui se mouille peu à peu, et sous la neige un rectangle nu", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 320, height: 180 });
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Store = {
+      x: number;
+      z: number;
+      nx: number;
+      nz: number;
+      closed: boolean;
+      awnExt: number;
+      awnGeo: { d0: number; out: number; u0: number; u1: number } | null;
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      sky: { time: number };
+      weather: { setMode(m: string): void; rain: number; wet: number };
+      wind: { set(u: number | null, a?: number, sig?: number): void };
+      frost: { set(o: object | null): void };
+      snow: { set(o: object | null): void; at(x: number, z: number): { d: number } };
+      grid: { blocked(x: number, z: number): boolean };
+      bodies: { ready: boolean; broken?: boolean };
+      gfx: { poses(): void };
+      world: { awnings: { list: Store[] } };
+      parkedCars: {
+        state: Uint8Array;
+        dirty: boolean;
+        d: { X: Float32Array; Z: Float32Array };
+        near(x: number, z: number, r: number, f: (i: number, d2: number) => void): void;
+      };
+      shelter: {
+        on: boolean;
+        over(x: number, z: number, y: number): number;
+        wetAt(x: number, z: number): number;
+        snowAt(x: number, z: number): number;
+      };
+      player: { x: number; z: number };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    const P = WebGL2RenderingContext.prototype as unknown as Record<string, unknown>;
+    for (const k of [
+      "drawElements",
+      "drawArrays",
+      "drawElementsInstanced",
+      "drawArraysInstanced",
+      "drawRangeElements",
+    ])
+      P[k] = () => {};
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    const images = async (n: number) => {
+      for (let i = 0; i < n; i++) {
+        jeu.update(1 / 60);
+        jeu.gfx.poses();
+        if (i % 10 === 0) await pause();
+      }
+    };
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      if (i % 8 === 0) await pause();
+    }
+    const pl = jeu.player,
+      S = jeu.shelter,
+      PC = jeu.parkedCars;
+    jeu.sky.time = 11.5;
+    jeu.weather.setMode("nuageux");
+    jeu.weather.rain = 0;
+    jeu.wind.set(0.3, 0, 0.1);
+    await images(30);
+    // Un store ouvert près du joueur, le trottoir dessous et la rue devant libres.
+    const libre = (x: number, z: number) => !jeu.grid.blocked(x, z);
+    let sous: number[] | null = null,
+      devant: number[] | null = null;
+    const stores = jeu.world.awnings.list
+      .filter((f) => !f.closed && f.awnExt > 0.9 && f.awnGeo)
+      .map((f) => [Math.hypot(f.x - pl.x, f.z - pl.z), f] as [number, Store])
+      .sort((a, b) => a[0] - b[0]);
+    for (const [, f] of stores) {
+      const G = f.awnGeo!,
+        um = (G.u0 + G.u1) / 2;
+      const a = (u: number, d: number) => [f.x + f.nz * u + f.nx * d, f.z - f.nx * u + f.nz * d];
+      const s = a(um, G.d0 + G.out * 0.5),
+        e = a(um, G.d0 + G.out + 3);
+      if (G.u1 - G.u0 > 2 && libre(s[0], s[1]) && libre(e[0], e[1])) {
+        sous = s;
+        devant = e;
+        break;
+      }
+    }
+    if (!sous || !devant) throw new Error("aucun store ouvert");
+    // Une voiture garée (sa copie immobile) à 35-90 m.
+    let voiture = -1,
+      bd = 1e9;
+    PC.near(pl.x, pl.z, 90, (i, d2) => {
+      if (PC.state[i] === 0 && d2 > 35 * 35 && d2 < bd) {
+        bd = d2;
+        voiture = i;
+      }
+    });
+    if (voiture < 0) throw new Error("aucune voiture garée");
+    const vx = PC.d.X[voiture],
+      vz = PC.d.Z[voiture];
+    jeu.weather.setMode("pluie");
+    jeu.weather.rain = 0.9;
+    await images(600);
+    const r = {
+      actif: S.on,
+      goutteSous: S.over(sous[0], sous[1], 1),
+      goutteDevant: S.over(devant[0], devant[1], 1),
+      solSous: S.wetAt(sous[0], sous[1]),
+      solDevant: S.wetAt(devant[0], devant[1]),
+      goutteVoiture: S.over(vx, vz, 0.4),
+      solVoiture: S.wetAt(vx, vz),
+      partie: 0,
+      apres: 0,
+      neigeLibre: 0,
+      neigeVoiture: 0,
+    };
+    // Elle part : sa place sèche se mouille peu à peu.
+    PC.state[voiture] = 2;
+    PC.dirty = true;
+    await images(120);
+    r.partie = S.wetAt(vx, vz);
+    await images(60 * 30);
+    r.apres = S.wetAt(vx, vz);
+    // Sous la neige : une autre garée part, sa place reste nue.
+    let v2 = -1;
+    bd = 1e9;
+    PC.near(pl.x, pl.z, 90, (i, d2) => {
+      if (
+        PC.state[i] === 0 &&
+        d2 > 35 * 35 &&
+        d2 < bd &&
+        Math.hypot(PC.d.X[i] - vx, PC.d.Z[i] - vz) > 6
+      ) {
+        bd = d2;
+        v2 = i;
+      }
+    });
+    if (v2 < 0) throw new Error("pas de seconde voiture garée");
+    const nx = PC.d.X[v2],
+      nz = PC.d.Z[v2];
+    jeu.weather.setMode("neige");
+    jeu.frost.set({ ta: -1, road: -1.5 });
+    jeu.snow.set({ pave: 5, road: 4, grass: 7, fall: 0.2, roof: 4, car: 4, tree: 1 });
+    await images(240);
+    PC.state[v2] = 2;
+    PC.dirty = true;
+    await images(120);
+    r.neigeVoiture = S.snowAt(nx, nz);
+    r.neigeLibre = S.snowAt(devant[0], devant[1]);
+    jeu.snow.set(null);
+    jeu.frost.set(null);
+    jeu.wind.set(null);
+    return r;
+  });
+  const info = JSON.stringify(essai);
+  const e = essai;
+  expect(e.actif, info).toBe(true);
+  // (les gouttes s'arrêtent au store, pas devant)
+  expect(e.goutteSous, info).toBeGreaterThan(0.9);
+  expect(e.goutteDevant, info).toBeLessThan(0.1);
+  // (sec dessous, trempé devant)
+  expect(e.solSous, info).toBeLessThan(0.2);
+  expect(e.solDevant, info).toBeGreaterThan(0.75);
+  // (rien sous la voiture garée)
+  expect(e.goutteVoiture, info).toBeGreaterThan(0.9);
+  expect(e.solVoiture, info).toBeLessThan(0.2);
+  // (partie : sa place reste sèche un moment puis se mouille)
+  expect(e.partie, info).toBeLessThan(0.45);
+  expect(e.apres, info).toBeGreaterThan(0.8);
+  // (sous la neige : sa place reste nue, la rue blanche)
+  expect(e.neigeVoiture, info).toBeLessThan(0.3);
+  expect(e.neigeLibre, info).toBeGreaterThan(0.7);
+});
