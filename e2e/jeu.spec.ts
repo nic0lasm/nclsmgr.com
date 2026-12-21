@@ -6717,3 +6717,232 @@ test("sous la pluie rien ne tombe sous un store ni sous une voiture garée : le 
   expect(e.neigeVoiture, info).toBeLessThan(0.3);
   expect(e.neigeLibre, info).toBeGreaterThan(0.7);
 });
+
+test("une douille éjectée tombe à droite du tireur, rebondit et reste au sol, un mur l'arrête, le chargeur vide tombe au rechargement, une roue et une explosion balaient ce qui traîne", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 320, height: 180 });
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type V3 = { x: number; y: number; z: number };
+    type Objet = { p: V3; v: V3; fly: boolean; gone?: boolean; hits: number };
+    type Lot = { userData: { pieces: Objet[] } };
+    type Voiture = {
+      x: number;
+      y: number;
+      z: number;
+      vx: number;
+      vz: number;
+      heading: number;
+      speed: number;
+      removed?: boolean;
+      isBoat?: boolean;
+      def: { bike?: boolean };
+      wheels: { parent: { position: V3 } }[];
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      time: number;
+      camera: { position: V3 & { set(x: number, y: number, z: number): void } };
+      gfx: { poses(): void };
+      grid: { type(x: number, z: number): number; blocked(x: number, z: number): boolean };
+      bodies: { ready: boolean; broken?: boolean };
+      police: { crime(...a: unknown[]): void };
+      god: boolean;
+      input: { aiming(): boolean; firing(): boolean; clicked: number };
+      weapons: { cd: number; reloadT: number; reload(): void };
+      vehicles: Voiture[];
+      bits: {
+        init(): void;
+        update(dt: number): void;
+        blast(x: number, y: number, z: number, r: number): void;
+        add(lot: Lot, o: object): Objet;
+        pools: Record<string, Lot>;
+        lying: number;
+        stats: { cases: number; mags: number; wheels: number };
+      };
+      player: {
+        x: number;
+        z: number;
+        heading: number;
+        weapon: string;
+        ammo: Record<string, { clip: number; reserve: number }>;
+      };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    const THREE = (
+      window as unknown as {
+        __THREE: {
+          Vector3: new (x?: number, y?: number, z?: number) => V3;
+          Quaternion: new () => object;
+        };
+      }
+    ).__THREE;
+    jeu.renderer.setAnimationLoop(null);
+    const P = WebGL2RenderingContext.prototype as unknown as Record<string, unknown>;
+    for (const k of [
+      "drawElements",
+      "drawArrays",
+      "drawElementsInstanced",
+      "drawArraysInstanced",
+      "drawRangeElements",
+    ])
+      P[k] = () => {};
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    const images = async (n: number) => {
+      for (let i = 0; i < n; i++) {
+        jeu.update(1 / 60);
+        jeu.gfx.poses();
+        if (i % 10 === 0) await pause();
+      }
+    };
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      if (i % 8 === 0) await pause();
+    }
+    const pl = jeu.player,
+      B = jeu.bits;
+    jeu.police.crime = () => {};
+    jeu.god = true;
+    // 1. Un coup de pistolet : la douille part à droite et reste au sol.
+    pl.ammo.pistol = { clip: 6, reserve: 12 };
+    pl.weapon = "pistol";
+    let feu = false;
+    jeu.input.aiming = () => true;
+    Object.defineProperty(jeu.input, "clicked", {
+      get: () => (feu ? 1 : 0),
+      set: () => {},
+      configurable: true,
+    });
+    jeu.weapons.cd = 0;
+    jeu.weapons.reloadT = 0;
+    await images(40);
+    feu = true;
+    await images(1);
+    feu = false;
+    const douille = B.pools.c9.userData.pieces[0];
+    const depart = douille.p.y;
+    let basse = 9,
+      rebond = 0;
+    for (let i = 0; i < 80; i++) {
+      await images(1);
+      basse = Math.min(basse, douille.p.y);
+      if (basse < 0.05) rebond = Math.max(rebond, douille.p.y);
+    }
+    // (tirée encore 4 s : elle ne disparaît plus)
+    await images(240);
+    const cote =
+      -Math.cos(pl.heading) * (douille.p.x - pl.x) + Math.sin(pl.heading) * (douille.p.z - pl.z);
+    const pose = { y: douille.p.y, bouge: douille.fly, partie: !!douille.gone };
+    // 2. Le chargeur vide.
+    pl.ammo.pistol.clip = 0;
+    jeu.weapons.reload();
+    await images(240);
+    const chargeur = B.pools.magP.userData.pieces[0];
+    const mag = { n: B.stats.mags, y: chargeur ? chargeur.p.y : -1 };
+    // Les cas suivants : la physique des douilles seule, la ville arrêtée.
+    const seule = (n: number, f?: () => void) => {
+      for (let i = 0; i < n; i++) {
+        if (f) f();
+        B.update(1 / 60);
+      }
+    };
+    const jette = (x: number, y: number, z: number, vx: number, vy: number, vz: number) =>
+      B.add(B.pools.c9, {
+        rigid: true,
+        p: new THREE.Vector3(x, y, z),
+        v: new THREE.Vector3(vx, vy, vz),
+        q: new THREE.Quaternion(),
+        w: new THREE.Vector3(12, 3, 9),
+        hits: 0,
+      });
+    // 3. Lancée contre un immeuble : elle n'entre pas dedans.
+    let mur: { x: number; z: number } | null = null;
+    for (let r = 1; r < 150 && !mur; r++)
+      for (let a = 0; a < 6.28 && !mur; a += 0.1) {
+        const x = Math.floor(pl.x + Math.cos(a) * r) + 0.5,
+          z = Math.floor(pl.z + Math.sin(a) * r) + 0.5;
+        if (jeu.grid.type(x, z) !== 2) continue;
+        if ([1, 2, 3].every((d) => !jeu.grid.blocked(x - d, z))) mur = { x, z };
+      }
+    if (!mur) throw new Error("aucun mur près du héros");
+    jeu.camera.position.set(mur.x, 3, mur.z);
+    const contre = jette(mur.x - 1.5, 1.3, mur.z, 5, 1, 0);
+    let entree = -9;
+    seule(300, () => (entree = Math.max(entree, contre.p.x - (mur!.x - 0.5))));
+    // 4. Une voiture roule sur une rangée de douilles.
+    const v = jeu.vehicles.find(
+      (c) => !c.removed && !c.isBoat && !c.def.bike && c.wheels.length >= 4,
+    );
+    if (!v) throw new Error("aucune voiture");
+    let lieu: { x: number; z: number } | null = null;
+    for (let r = 0; r < 300 && !lieu; r += 4)
+      for (let a = 0; a < 6.28 && !lieu; a += 0.2) {
+        const x = pl.x + Math.cos(a) * r,
+          z = pl.z + Math.sin(a) * r;
+        let libre = true;
+        for (let d = -4; d <= 14 && libre; d++)
+          for (const l of [-3, -1, 0, 1, 3]) if (jeu.grid.blocked(x + l, z + d)) libre = false;
+        if (libre) lieu = { x, z };
+      }
+    if (!lieu) throw new Error("aucun lieu dégagé");
+    const L = lieu;
+    v.x = L.x;
+    v.y = 0;
+    v.z = L.z - 2;
+    v.heading = 0;
+    v.vx = v.vz = 0;
+    v.speed = 0;
+    const roue = v.wheels[0].parent.position.x;
+    jeu.camera.position.set(L.x, 4, L.z);
+    const rangee: Objet[] = [];
+    for (let i = 0; i < 12; i++) rangee.push(jette(L.x + roue, 0.03, L.z + 2 + i * 0.4, 0, 0, 0));
+    seule(240);
+    const avant = rangee.map((b) => [b.p.x, b.p.z]);
+    const w0 = B.stats.wheels;
+    v.speed = v.vz = 10;
+    seule(60, () => (v.z += 10 / 60));
+    v.speed = v.vz = 0;
+    v.x += 40;
+    seule(300);
+    const ecartes = rangee.filter(
+      (b, i) => Math.hypot(b.p.x - avant[i][0], b.p.z - avant[i][1]) > 0.3,
+    ).length;
+    const roues = B.stats.wheels - w0;
+    // 5. Une explosion les souffle.
+    const l0 = rangee.map((b) => Math.hypot(b.p.x - L.x, b.p.z - (L.z + 3)));
+    B.blast(L.x, 0.3, L.z + 3, 7.5);
+    seule(400);
+    const souffle = rangee.reduce(
+      (m, b, i) => Math.max(m, Math.hypot(b.p.x - L.x, b.p.z - (L.z + 3)) - l0[i]),
+      0,
+    );
+    return { depart, basse, rebond, cote, pose, mag, entree, roues, ecartes, souffle };
+  });
+  const info = JSON.stringify(essai);
+  const e = essai;
+  // (elle sort de l'arme à hauteur d'épaule, à droite, touche le sol et rebondit)
+  expect(e.depart, info).toBeGreaterThan(1);
+  expect(e.basse, info).toBeLessThan(0.03);
+  expect(e.rebond, info).toBeGreaterThan(0.015);
+  expect(e.cote, info).toBeGreaterThan(0.8);
+  // (cinq secondes plus tard elle est toujours là, couchée)
+  expect(e.pose.partie, info).toBe(false);
+  expect(e.pose.bouge, info).toBe(false);
+  expect(e.pose.y, info).toBeLessThan(0.02);
+  // (le chargeur vide est au sol)
+  expect(e.mag.n, info).toBeGreaterThanOrEqual(1);
+  expect(e.mag.y, info).toBeGreaterThan(0);
+  expect(e.mag.y, info).toBeLessThan(0.08);
+  // (le mur l'arrête)
+  expect(e.entree, info).toBeLessThan(0.05);
+  // (les roues, puis le souffle, en déplacent)
+  expect(e.roues, info).toBeGreaterThanOrEqual(6);
+  expect(e.ecartes, info).toBeGreaterThanOrEqual(5);
+  expect(e.souffle, info).toBeGreaterThan(1.5);
+});
