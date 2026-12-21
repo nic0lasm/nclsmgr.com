@@ -6315,3 +6315,222 @@ test("les cheveux longs bougent : une queue de cheval rebondit à la course, par
   expect(e.sol, info).toBeGreaterThanOrEqual(0);
   expect(e.coupe, info).toBeCloseTo(1, 5);
 });
+
+test("les affaires des passants : un sac se balance à la main et sous le vent, une passante renversée lâche son sac et son sac à main qui volent puis retombent, un parapluie au sol s'envole dans la tempête", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 320, height: 180 });
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type V3 = { x: number; y: number; z: number };
+    type Sac = {
+      slot: string;
+      sw?: { dev: number; P: V3; live: boolean };
+      mesh: { parent: unknown };
+    };
+    type Pieton = {
+      x: number;
+      z: number;
+      y: number;
+      heading: number;
+      vh: number;
+      speed: number;
+      vs: number;
+      anim: string;
+      fly: { vx: number; vy: number; vz: number; spin: number } | null;
+      brain: ((p: Pieton, dt: number) => void) | null;
+      h: {
+        carry: Sac[];
+        addCarry(slot: string, couleur: number): Sac;
+        setUmbrella(on: boolean): void;
+        umbrella: { visible: boolean } | null;
+        root: { position: V3 };
+      };
+    };
+    type Piece = { piece: { position: V3 } | null };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      sky: { time: number; night: number };
+      weather: { setMode(m: string): void; rain: number };
+      wind: { set(u: number | null, a?: number, sig?: number): void };
+      grid: { blocked(x: number, z: number): boolean };
+      bodies: { ready: boolean; broken?: boolean };
+      gfx: { poses(): void };
+      belongings: {
+        on: boolean;
+        count: number;
+        byKind: Record<string, number>;
+        ours: { d: Piece; kind: string }[];
+        throwMesh(m: unknown, kind: string, v: V3, s: V3, owner: unknown): Piece | null;
+      };
+      partner: { make(x: number, z: number, tenue: object, nom: string): Pieton };
+      player: { x: number; z: number };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    const THREE = (
+      window as unknown as { __THREE: { Vector3: new (x?: number, y?: number, z?: number) => V3 } }
+    ).__THREE;
+    jeu.renderer.setAnimationLoop(null);
+    const P = WebGL2RenderingContext.prototype as unknown as Record<string, unknown>;
+    for (const k of [
+      "drawElements",
+      "drawArrays",
+      "drawElementsInstanced",
+      "drawArraysInstanced",
+      "drawRangeElements",
+    ])
+      P[k] = () => {};
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    const image = () => {
+      jeu.update(1 / 60);
+      jeu.gfx.poses();
+    };
+    const images = async (n: number, f?: () => void) => {
+      for (let i = 0; i < n; i++) {
+        image();
+        if (f) f();
+        if (i % 10 === 0) await pause();
+      }
+    };
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      if (i % 8 === 0) await pause();
+    }
+    if (!jeu.bodies.ready) throw new Error("moteur physique absent");
+    jeu.sky.time = 11.5;
+    jeu.weather.setMode("nuageux");
+    jeu.weather.rain = 0;
+    jeu.wind.set(0.2, 0, 0.1);
+    // Un lieu dégagé : 40 m libres vers +z.
+    const pl = jeu.player;
+    let lieu: { x: number; z: number } | null = null;
+    for (let r = 0; r < 300 && !lieu; r += 6)
+      for (let a = 0; a < 6.28 && !lieu; a += 0.3) {
+        const x = pl.x + Math.cos(a) * r,
+          z = pl.z + Math.sin(a) * r;
+        let libre = true;
+        for (let d = -2; d <= 42 && libre; d += 1)
+          for (const l of [-3, 0, 3])
+            if (jeu.grid.blocked(x + l, z + d)) {
+              libre = false;
+              break;
+            }
+        if (libre) lieu = { x, z };
+      }
+    if (!lieu) throw new Error("aucun lieu dégagé près du héros");
+    const L = lieu;
+    pl.x = L.x - 6;
+    pl.z = L.z + 4;
+    const jo = jeu.partner.make(
+      L.x,
+      L.z,
+      { female: true, legs: "pants", sleeves: "long", build: 1 },
+      "Jo",
+    );
+    let vitesse = 0;
+    jo.brain = (p, dt) => {
+      p.speed = p.vs = vitesse;
+      p.anim = vitesse > 3 ? "run" : vitesse > 0.2 ? "walk" : "idle";
+      p.heading = p.vh = 0;
+      p.z += vitesse * dt;
+    };
+    const sac = jo.h.addCarry("handL", 0xc8b8a0);
+    jo.h.addCarry("side", 0x5a3a22);
+    const ecart = async (n: number) => {
+      let m = 0;
+      for (let i = 0; i < n; i++) {
+        image();
+        m = Math.max(m, (sac.sw && sac.sw.dev) || 0);
+        if (i % 10 === 0) await pause();
+      }
+      return m;
+    };
+    // 1. Debout au calme, puis elle court, puis s'arrête net : le sac en papier se balance.
+    await ecart(60);
+    const repos = await ecart(30);
+    vitesse = 4.5;
+    await ecart(60);
+    vitesse = 0;
+    const arret = await ecart(40);
+    await ecart(90);
+    // 2. Vent de travers de 12 m/s vers +x : le sac part sous le vent.
+    const versX = () => (sac.sw ? sac.sw.P.x - jo.x : 0);
+    let calme = 0;
+    for (let i = 0; i < 20; i++) {
+      image();
+      calme += versX() / 20;
+    }
+    jeu.wind.set(12, 0, 0.2);
+    await ecart(90);
+    let venteux = 0;
+    for (let i = 0; i < 30; i++) {
+      image();
+      venteux += versX() / 30;
+    }
+    jeu.wind.set(0.2, 0, 0.1);
+    await ecart(60);
+    // 3. Renversée à 9 m/s : ses sacs la quittent et retombent plus loin.
+    const n0 = jeu.belongings.count;
+    jo.brain = null;
+    jo.fly = { vx: 0, vy: 2.5, vz: 9, spin: 4 };
+    await images(12);
+    const laches = jeu.belongings.count - n0;
+    const restes = jo.h.carry.filter((c) => c.slot === "handL" || c.slot === "side").length;
+    await images(240);
+    const objets = jeu.belongings.ours
+      .filter((o) => o.kind === "paperbag" || o.kind === "handbag")
+      .map((o) => (o.d.piece ? { y: o.d.piece.position.y, dz: o.d.piece.position.z - L.z } : null))
+      .filter((o): o is { y: number; dz: number } => !!o);
+    // 4. Un parapluie ouvert au sol, puis une tempête de 14 m/s vers +z : il s'envole sous le vent.
+    const autre = jeu.partner.make(
+      L.x + 2,
+      L.z + 30,
+      { female: false, legs: "pants", sleeves: "long", build: 1 },
+      "Témoin",
+    );
+    autre.brain = (p) => {
+      p.speed = p.vs = 0;
+      p.anim = "idle";
+    };
+    autre.h.setUmbrella(true);
+    await images(5);
+    const u = jeu.belongings.throwMesh(
+      autre.h.umbrella,
+      "umbrella",
+      new THREE.Vector3(0, 0.5, 0),
+      new THREE.Vector3(0, 0, 0),
+      autre,
+    );
+    autre.h.setUmbrella(false);
+    if (!u || !u.piece) throw new Error("parapluie non lâché");
+    await images(120);
+    const z0 = u.piece.position.z;
+    jeu.wind.set(14, Math.PI / 2, 0.3);
+    await images(240);
+    const vole = u.piece ? u.piece.position.z - z0 : 0;
+    jeu.wind.set(null);
+    return { repos, arret, calme, venteux, laches, restes, objets, vole };
+  });
+  const info = JSON.stringify(essai);
+  const e = essai;
+  // (au calme, debout : le sac pend droit)
+  expect(e.repos, info).toBeLessThan(0.12);
+  // (à l'arrêt net : il part en avant)
+  expect(e.arret, info).toBeGreaterThan(0.15);
+  // (sous le vent de travers : il part d'au moins 3 cm vers l'aval)
+  expect(e.venteux - e.calme, info).toBeGreaterThan(0.03);
+  // (renversée : au moins un sac la quitte, il retombe au sol plus loin dans le sens du choc)
+  expect(e.laches, info).toBeGreaterThanOrEqual(1);
+  expect(e.objets.length, info).toBeGreaterThanOrEqual(1);
+  for (const o of e.objets) {
+    expect(o.y, info).toBeLessThan(0.4);
+    expect(o.dz, info).toBeGreaterThan(1.5);
+  }
+  // (le parapluie au sol part d'au moins 3 m sous le vent de la tempête)
+  expect(e.vole, info).toBeGreaterThan(3);
+});
