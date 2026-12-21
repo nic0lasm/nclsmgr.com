@@ -6178,14 +6178,15 @@ test("les cheveux longs bougent : une queue de cheval rebondit à la course, par
       };
       grid: { blocked(x: number, z: number): boolean };
       bodies: { ready: boolean; broken?: boolean };
-      gfx: { render(dt: number, nuit: number, dedans: boolean): void };
+      gfx: { poses(): void };
       hair: { on: boolean; n: number };
       partner: { make(x: number, z: number, tenue: object, nom: string): Pieton };
       player: { x: number; z: number };
     };
     const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
     jeu.renderer.setAnimationLoop(null);
-    // (rien n'est dessiné : les poses des avatars sont calculées comme avant l'image)
+    // (rien n'est dessiné : les poses des avatars sont calculées comme avant une image, sans charger
+    // les textures de la ville dans le rendu logiciel)
     const P = WebGL2RenderingContext.prototype as unknown as Record<string, unknown>;
     for (const k of [
       "drawElements",
@@ -6199,7 +6200,7 @@ test("les cheveux longs bougent : une queue de cheval rebondit à la course, par
     const pause = () => new Promise((r) => setTimeout(r, 0));
     const image = () => {
       jeu.update(1 / 60);
-      jeu.gfx.render(1 / 60, jeu.sky.night, false);
+      jeu.gfx.poses();
     };
     for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
       jeu.update(1 / 30);
