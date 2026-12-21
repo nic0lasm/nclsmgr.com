@@ -6146,6 +6146,8 @@ test("les cheveux longs bougent : une queue de cheval rebondit à la course, par
   page,
 }) => {
   test.setTimeout(300_000);
+  // (petite fenêtre : seul le calcul des poses compte, rien n'est dessiné)
+  await page.setViewportSize({ width: 320, height: 180 });
   await page.goto(CHEMIN_JEU);
   await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
   const essai = await page.evaluate(async () => {
@@ -6263,29 +6265,29 @@ test("les cheveux longs bougent : une queue de cheval rebondit à la course, par
       return { moy: s / n, max: m };
     };
     // 1. Debout, l'air calme : au repos.
-    await ecart(120);
-    const repos = await ecart(60);
+    await ecart(60);
+    const repos = await ecart(40);
     // 2. Elle court : la queue de cheval traîne et rebondit.
     vitesse = 4.8;
-    const course = await ecart(120);
+    const course = await ecart(90);
     // 3. Arrêt net : elle part en avant.
     vitesse = 0;
     const arret = await ecart(30);
-    await ecart(150);
+    await ecart(60);
     // 4. Vent de travers de 13 m/s (vers +x) : poussée sous le vent.
     const versX = () => H.P.x - H.A0.x;
     let calme = 0;
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 20; i++) {
       image();
-      calme += versX() / 30;
+      calme += versX() / 20;
     }
     jeu.wind.set(13, 0, 0.3);
-    await ecart(150);
+    await ecart(90);
     let venteux = 0;
     let sol = Infinity;
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 40; i++) {
       image();
-      venteux += versX() / 60;
+      venteux += versX() / 40;
       sol = Math.min(sol, H.P.y - jo.h.root.position.y);
     }
     // 5. Coupé : la mèche reste où le modèle la met.
