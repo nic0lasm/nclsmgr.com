@@ -3976,7 +3976,10 @@ test("la fumée et les flammes suivent le vent et l'épave en feu embrase la voi
     pl.x = x;
     pl.z = z + 12;
     await pas(30);
-    const V = jeu.vehicles.find((v) => !v.isBoat && !v.isHeli && !v.def.bike)!.constructor;
+    // (une voiture de la circulation, pour sa classe : la rue peut être vide un instant)
+    const voiture = () => jeu.vehicles.find((v) => !v.isBoat && !v.isHeli && !v.def.bike);
+    for (let k = 0; k < 40 && !voiture(); k++) await pas(30);
+    const V = voiture()!.constructor;
     const gare = (px: number) => {
       const v = new V("berline", px, z, 0);
       jeu.addVehicle(v);
