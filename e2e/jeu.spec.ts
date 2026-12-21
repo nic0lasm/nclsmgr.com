@@ -6019,7 +6019,8 @@ test("le vent pousse les gens : dans la tempête le héros se penche et marche m
         if (i % 20 === 0) await pause();
       }
     };
-    // Un lieu bien ouvert au vent (une place, un quai) : 40 m libres en long et en travers.
+    // Un lieu bien ouvert au vent (une place, un quai) : 40 m libres en long et en travers
+    // (case par case : un poteau d'une case passerait entre deux mesures tous les 2 m).
     let lieu: { x: number; z: number } | null = null;
     for (let r = 0; r < 300 && !lieu; r += 6)
       for (let a = 0; a < 6.28 && !lieu; a += 0.3) {
@@ -6027,7 +6028,7 @@ test("le vent pousse les gens : dans la tempête le héros se penche et marche m
           z = pl.z + Math.sin(a) * r;
         if (W.exposure(x, z) < 0.9) continue;
         let libre = true;
-        for (let d = -20; d <= 20 && libre; d += 2)
+        for (let d = -20; d <= 20 && libre; d += 1)
           for (const l of [-3, 0, 3])
             if (jeu.grid.blocked(x + l, z + d) || jeu.grid.blocked(x + d, z + l)) {
               libre = false;
