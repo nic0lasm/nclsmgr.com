@@ -5704,3 +5704,231 @@ test("par un matin froid et humide les pots d'échappement fument blanc, un mote
   // (une voiture électrique n'a pas de pot)
   expect(essai.electrique.bouffees, info).toBe(0);
 });
+
+test("le vent soulève les stores bannes et fait claquer leur lambrequin, le capteur les replie dans la rafale puis les ressort au calme, et il balance les guirlandes de Noël", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type Store = {
+      U: number;
+      lift: number;
+      belly: number;
+      valance: number;
+      ext: number;
+      windIn: boolean;
+      motor: boolean;
+      open: boolean;
+      share: number;
+      x: number;
+      z: number;
+    };
+    type Guirlande = { U: number; lean: number; r: number; omega: number };
+    type Devanture = {
+      nx: number;
+      nz: number;
+      awn: [number, number];
+      closed?: boolean;
+      awnGeo: { u0: number; u1: number };
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      sky: { date: Date; time: number };
+      weather: { setMode(m: string): void; rain: number };
+      wind: { set(u: number | null, a?: number, sig?: number): void };
+      player: { x: number; z: number };
+      bodies: { ready: boolean; broken?: boolean };
+      hanging: {
+        A: {
+          n: number;
+          list: Devanture[];
+          share: Float32Array;
+          motor: Uint8Array;
+          s: ({ down: boolean } | undefined)[];
+          hours: {
+            awnings: {
+              geometry: { index: { array: ArrayLike<number> }; drawRange: { count: number } };
+            };
+          };
+        };
+        S: { of: number[][]; share: Float32Array };
+        awning(i: number): Store;
+        string(j: number): Guirlande;
+        stats: { trips: number; claps: number };
+      };
+      world: {
+        illuminations: {
+          spans: { mx: number; mz: number; l: number }[];
+          swing: { bulbs: { geometry: { attributes: { aSw: { array: Float32Array } } } } };
+        };
+      };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      await pause();
+    }
+    // Un lundi de décembre en fin de matinée : les cafés sont ouverts, leurs stores sortis.
+    jeu.sky.date = new Date(2026, 11, 21, 12);
+    jeu.sky.time = 11.5;
+    jeu.weather.setMode("nuageux");
+    jeu.weather.rain = 0;
+    jeu.wind.set(0.3, 0, 0.1);
+    const tourner = async (n: number, f?: () => void) => {
+      for (let i = 0; i < n; i++) {
+        if (f) f();
+        jeu.update(1 / 30);
+        if (i % 20 === 0) await pause();
+      }
+    };
+    await tourner(30);
+    const H = jeu.hanging,
+      A = H.A;
+    // Le store motorisé, ouvert, large, dans une rue bien ouverte au vent, le plus proche du
+    // héros (près de lui il s'enroule et se déroule à la vitesse de son moteur).
+    let i = -1,
+      d0 = Infinity;
+    for (let k = 0; k < A.n; k++) {
+      const f = A.list[k];
+      if (!A.motor[k] || !A.s[k] || A.s[k]!.down || A.share[k] < 0.5) continue;
+      if (f.awnGeo.u1 - f.awnGeo.u0 < 3) continue;
+      const s = H.awning(k),
+        d = Math.hypot(s.x - jeu.player.x, s.z - jeu.player.z);
+      if (d < d0) {
+        d0 = d;
+        i = k;
+      }
+    }
+    const f = A.list[i];
+    // (le vent souffle vers la façade : il s'engouffre sous la toile)
+    const versLeMur = Math.atan2(-f.nz, -f.nx);
+    const affiche = () => {
+      const ix = A.hours.awnings.geometry.index.array,
+        n = A.hours.awnings.geometry.drawRange.count;
+      for (let k = 0; k < n; k++) if (ix[k] === f.awn[0]) return true;
+      return false;
+    };
+    // 1. Au calme : la toile au repos.
+    const calme = { ...H.awning(i), affiche: affiche() };
+    // 2. Une bise de 6 m/s sous la toile : la barre se soulève, la toile se gonfle,
+    // le lambrequin est rabattu vers le mur ; sur les rafales les plus fortes on l'entend claquer.
+    jeu.wind.set(6, versLeMur, 0.3);
+    let maxi = 0,
+      lambrequin = 0;
+    await tourner(450, () => {
+      const s = H.awning(i);
+      if (s.lift > maxi) {
+        maxi = s.lift;
+        lambrequin = s.valance;
+      }
+    });
+    const brise = { ...H.awning(i), maxi, lambrequin };
+    // 3. Une tempête de 14 m/s : le capteur de la barre fait rentrer le store en une vingtaine
+    // de secondes ; rentré, il ne protège plus de la pluie et n'est plus dessiné.
+    jeu.wind.set(14, versLeMur, 0.4);
+    const declenches0 = H.stats.trips;
+    await tourner(8 * 30);
+    const enroule = H.awning(i).ext;
+    await tourner(22 * 30);
+    const tempete = {
+      ...H.awning(i),
+      ferme: !!f.closed,
+      affiche: affiche(),
+      declenches: H.stats.trips - declenches0,
+      enroule,
+      loin: d0,
+    };
+    // 4. Le vent tombe : le capteur le garde rentré douze minutes, puis il ressort.
+    jeu.wind.set(0.3, versLeMur, 0.1);
+    await tourner(60);
+    const verrou = H.awning(i);
+    for (let k = 0; k < 30; k++) {
+      jeu.sky.time += 0.01;
+      await tourner(2);
+    }
+    await tourner(30 * 30);
+    const ressorti = { ...H.awning(i), ferme: !!f.closed, affiche: affiche() };
+    // 5. Les guirlandes : un rideau de stalactites (léger) penche bien plus qu'une guirlande
+    // chargée de motifs, par le même vent en travers de la rue.
+    const L = H.S,
+      sp = jeu.world.illuminations.spans;
+    let rideau = -1,
+      motifs = -1;
+    for (let j = 0; j < sp.length && (rideau < 0 || motifs < 0); j++) {
+      if (sp[j].l < 10) continue;
+      if (L.of[j][4] > 0.009 && rideau < 0) rideau = j;
+      if (L.of[j][4] < 0.007 && motifs < 0) motifs = j;
+    }
+    const travers = (j: number) => {
+      const s = sp[j] as unknown as { ax: number; az: number; bx: number; bz: number; l: number };
+      return Math.atan2((s.bx - s.ax) / s.l, -(s.bz - s.az) / s.l);
+    };
+    jeu.wind.set(8, travers(rideau), 0.3);
+    await tourner(10);
+    const gR = H.string(rideau);
+    jeu.wind.set(8, travers(motifs), 0.3);
+    await tourner(10);
+    const gM = H.string(motifs);
+    // (le shader reçoit la profondeur de chaque ampoule sous la corde de sa guirlande)
+    const aSw = jeu.world.illuminations.swing.bulbs.geometry.attributes.aSw.array;
+    const [b0, b1] = L.of[rideau];
+    let prof = 0;
+    for (let k = b0; k < b1; k++) prof = Math.max(prof, aSw[k * 4]);
+    jeu.wind.set(null);
+    return {
+      calme,
+      brise,
+      tempete,
+      verrou,
+      ressorti,
+      // (tan θ / U² : la traînée sur le poids de chaque guirlande, au même vent)
+      rideau: {
+        lean: Math.tan(Math.abs(gR.lean)) / (gR.U * gR.U || 1),
+        brut: gR.lean,
+        omega: gR.omega,
+        prof,
+      },
+      motifs: {
+        lean: Math.tan(Math.abs(gM.lean)) / (gM.U * gM.U || 1),
+        brut: gM.lean,
+        omega: gM.omega,
+      },
+    };
+  });
+  const info = JSON.stringify(essai);
+  // (au calme, rien ne bouge ; le store est sorti et dessiné)
+  expect(essai.calme.ext, info).toBe(1);
+  expect(essai.calme.affiche, info).toBe(true);
+  expect(essai.calme.lift, info).toBeLessThan(0.002);
+  // (par 6 m/s la barre se lève de quelques centimètres, la toile se creuse, le lambrequin se rabat)
+  expect(essai.brise.maxi, info).toBeGreaterThan(0.02);
+  expect(essai.brise.maxi, info).toBeLessThan(0.2);
+  expect(essai.brise.belly, info).toBeGreaterThan(0.003);
+  expect(essai.brise.lambrequin, info).toBeLessThan(-0.3);
+  // (dans la tempête le capteur l'a rentré : plus d'abri, plus dessiné)
+  expect(essai.tempete.windIn, info).toBe(true);
+  // (près du héros : à mi-course après 8 s, pas d'un coup)
+  expect(essai.tempete.enroule, info).toBeGreaterThan(0.2);
+  expect(essai.tempete.enroule, info).toBeLessThan(0.9);
+  expect(essai.tempete.ext, info).toBe(0);
+  expect(essai.tempete.ferme, info).toBe(true);
+  expect(essai.tempete.affiche, info).toBe(false);
+  // (le vent tombé, il reste rentré le temps du verrou, puis ressort)
+  expect(essai.verrou.ext, info).toBe(0);
+  expect(essai.ressorti.ext, info).toBe(1);
+  expect(essai.ressorti.ferme, info).toBe(false);
+  expect(essai.ressorti.affiche, info).toBe(true);
+  // (les guirlandes penchent avec le vent, un rideau léger bien plus qu'une guirlande à motifs)
+  expect(Math.abs(essai.rideau.brut), info).toBeGreaterThan(0.08);
+  expect(essai.rideau.lean, info).toBeGreaterThan(1.5 * essai.motifs.lean);
+  expect(essai.rideau.prof, info).toBeGreaterThan(0.5);
+  expect(essai.rideau.omega, info).toBeGreaterThan(1.5);
+  expect(essai.rideau.omega, info).toBeLessThan(8);
+});
