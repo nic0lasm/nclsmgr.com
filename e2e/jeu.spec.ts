@@ -6142,3 +6142,176 @@ test("le vent pousse les gens : dans la tempête le héros se penche et marche m
   expect(e.veloAvec.dz, info).toBeGreaterThan(0.25);
   expect(e.veloAvec.dx, info).toBeGreaterThan(8);
 });
+
+test("les cheveux longs bougent : une queue de cheval rebondit à la course, part en avant à l'arrêt net et s'envole sous le vent de travers, sans jamais traverser le sol", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  // (petite fenêtre : seul le calcul des poses compte, rien n'est dessiné)
+  await page.setViewportSize({ width: 320, height: 180 });
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type V3 = { x: number; y: number; z: number };
+    type Cheveux = { dev: number; P: V3; A0: V3; j: { quaternion: { w: number } } };
+    type Pieton = {
+      x: number;
+      z: number;
+      y: number;
+      heading: number;
+      vh: number;
+      speed: number;
+      vs: number;
+      anim: string;
+      brain: ((p: Pieton, dt: number) => void) | null;
+      h: { avatar: { hair: Cheveux | null } | null; root: { position: V3 } };
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      sky: { time: number; night: number };
+      weather: { setMode(m: string): void; rain: number };
+      wind: {
+        set(u: number | null, a?: number, sig?: number): void;
+        exposure(x: number, z: number): number;
+      };
+      grid: { blocked(x: number, z: number): boolean };
+      bodies: { ready: boolean; broken?: boolean };
+      gfx: { poses(): void };
+      hair: { on: boolean; n: number };
+      partner: { make(x: number, z: number, tenue: object, nom: string): Pieton };
+      player: { x: number; z: number };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    // (rien n'est dessiné : les poses des avatars sont calculées comme avant une image, sans charger
+    // les textures de la ville dans le rendu logiciel)
+    const P = WebGL2RenderingContext.prototype as unknown as Record<string, unknown>;
+    for (const k of [
+      "drawElements",
+      "drawArrays",
+      "drawElementsInstanced",
+      "drawArraysInstanced",
+      "drawRangeElements",
+    ])
+      P[k] = () => {};
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    const image = () => {
+      jeu.update(1 / 60);
+      jeu.gfx.poses();
+    };
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      if (i % 8 === 0) await pause();
+    }
+    jeu.sky.time = 11.5;
+    jeu.weather.setMode("nuageux");
+    jeu.weather.rain = 0;
+    jeu.wind.set(0.2, 0, 0.1);
+    // Un lieu dégagé : 30 m libres vers +z.
+    const pl = jeu.player;
+    let lieu: { x: number; z: number } | null = null;
+    for (let r = 0; r < 300 && !lieu; r += 6)
+      for (let a = 0; a < 6.28 && !lieu; a += 0.3) {
+        const x = pl.x + Math.cos(a) * r,
+          z = pl.z + Math.sin(a) * r;
+        let libre = true;
+        for (let d = -2; d <= 32 && libre; d += 1)
+          for (const l of [-2, 0, 2])
+            if (jeu.grid.blocked(x + l, z + d)) {
+              libre = false;
+              break;
+            }
+        if (libre) lieu = { x, z };
+      }
+    if (!lieu) throw new Error("aucun lieu dégagé près du héros");
+    const L = lieu;
+    // Une femme à la queue de cheval (avatar Female_Adult_02), menée à la main.
+    const jo = jeu.partner.make(
+      L.x,
+      L.z,
+      {
+        female: true,
+        avatar: "Female_Adult_02",
+        legs: "pants",
+        sleeves: "long",
+        build: 1,
+        hairStyle: "long",
+      },
+      "Jo",
+    );
+    let vitesse = 0;
+    jo.brain = (p, dt) => {
+      p.speed = p.vs = vitesse;
+      p.anim = vitesse > 3 ? "run" : vitesse > 0.2 ? "walk" : "idle";
+      p.heading = p.vh = 0;
+      p.z += vitesse * dt;
+    };
+    for (let i = 0; i < 900 && !(jo.h.avatar && jo.h.avatar.hair); i++) {
+      image();
+      if (i % 5 === 0) await pause();
+    }
+    const H = jo.h.avatar && jo.h.avatar.hair;
+    if (!H) throw new Error("pas de cheveux simulés sur l'avatar");
+    const ecart = async (n: number) => {
+      let s = 0,
+        m = 0;
+      for (let i = 0; i < n; i++) {
+        image();
+        s += H.dev;
+        m = Math.max(m, H.dev);
+        if (i % 10 === 0) await pause();
+      }
+      return { moy: s / n, max: m };
+    };
+    // 1. Debout, l'air calme : au repos.
+    await ecart(60);
+    const repos = await ecart(40);
+    // 2. Elle court : la queue de cheval traîne et rebondit.
+    vitesse = 4.8;
+    const course = await ecart(90);
+    // 3. Arrêt net : elle part en avant.
+    vitesse = 0;
+    const arret = await ecart(30);
+    await ecart(60);
+    // 4. Vent de travers de 13 m/s (vers +x) : poussée sous le vent.
+    const versX = () => H.P.x - H.A0.x;
+    let calme = 0;
+    for (let i = 0; i < 20; i++) {
+      image();
+      calme += versX() / 20;
+    }
+    jeu.wind.set(13, 0, 0.3);
+    await ecart(90);
+    let venteux = 0;
+    let sol = Infinity;
+    for (let i = 0; i < 40; i++) {
+      image();
+      venteux += versX() / 40;
+      sol = Math.min(sol, H.P.y - jo.h.root.position.y);
+    }
+    // 5. Coupé : la mèche reste où le modèle la met.
+    jeu.hair.on = false;
+    image();
+    const coupe = jo.h.avatar!.hair!.j.quaternion.w;
+    jeu.hair.on = true;
+    jeu.wind.set(null);
+    return { repos, course, arret, calme, venteux, sol, coupe };
+  });
+  const info = JSON.stringify(essai);
+  const e = essai;
+  // (au repos, la mèche reste où elle tombe)
+  expect(e.repos.max, info).toBeLessThan(0.15);
+  // (à la course : elle bouge nettement, sans sortir de son cône)
+  expect(e.course.max, info).toBeGreaterThan(0.12);
+  expect(e.course.max, info).toBeLessThan(1.3);
+  // (à l'arrêt net : elle part de plus de 0,15 rad)
+  expect(e.arret.max, info).toBeGreaterThan(0.15);
+  // (sous le vent de travers : la pointe part d'au moins 4 cm vers l'aval)
+  expect(e.venteux - e.calme, info).toBeGreaterThan(0.04);
+  // (jamais sous le sol, et rien quand c'est coupé)
+  expect(e.sol, info).toBeGreaterThanOrEqual(0);
+  expect(e.coupe, info).toBeCloseTo(1, 5);
+});
