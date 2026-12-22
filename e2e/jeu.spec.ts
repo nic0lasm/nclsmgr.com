@@ -5180,6 +5180,8 @@ test("sous la neige les pelouses blanchissent avant la chaussée, une voiture y 
     type Jeu = {
       renderer: { setAnimationLoop(f: null): void };
       newGame(charger: boolean): void;
+      police: { crime(...a: unknown[]): void; setWanted(...a: unknown[]): void };
+      god: boolean;
       update(dt: number): void;
       addVehicle(v: Voiture): void;
       removeVehicle(v: Voiture): void;
@@ -5216,6 +5218,11 @@ test("sous la neige les pelouses blanchissent avant la chaussée, une voiture y 
     };
     const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
     jeu.renderer.setAnimationLoop(null);
+    // (ni blessé ni recherché pendant l'essai, dès avant la partie : un témoin qui appelait déjà
+    // la police suffisait à le faire menotter)
+    jeu.god = true;
+    jeu.police.crime = () => {};
+    jeu.police.setWanted = () => {};
     jeu.newGame(false);
     const pause = () => new Promise((r) => setTimeout(r, 0));
     for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
@@ -5393,7 +5400,7 @@ test("à l'aube de décembre les pare-brise des voitures garées sont givrés pa
     type Jeu = {
       renderer: { setAnimationLoop(f: null): void };
       newGame(charger: boolean): void;
-      police: { crime(...a: unknown[]): void };
+      police: { crime(...a: unknown[]): void; setWanted(...a: unknown[]): void };
       god: boolean;
       update(dt: number): void;
       addVehicle(v: Voiture): void;
@@ -5416,16 +5423,18 @@ test("à l'aube de décembre les pare-brise des voitures garées sont givrés pa
     };
     const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
     jeu.renderer.setAnimationLoop(null);
+    // (ni blessé ni recherché pendant l'essai, dès avant la partie : un témoin qui appelait déjà
+    // la police suffisait à le faire menotter : la
+    // voiture perd son conducteur et les essuie-glaces s'arrêtent)
+    jeu.god = true;
+    jeu.police.crime = () => {};
+    jeu.police.setWanted = () => {};
     jeu.newGame(false);
     const pause = () => new Promise((r) => setTimeout(r, 0));
     for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
       jeu.update(1 / 30);
       await pause();
     }
-    // (ni blessé ni arrêté en cours d'essai : le héros emmené, la voiture perd son conducteur et
-    // les essuie-glaces s'arrêtent)
-    jeu.god = true;
-    jeu.police.crime = () => {};
     const F = jeu.frost,
       M = jeu.weather,
       N = jeu.snow;
@@ -7027,4 +7036,53 @@ test("une douille éjectée tombe à droite du tireur, rebondit et reste au sol,
   expect(e.roues, info).toBeGreaterThanOrEqual(6);
   expect(e.ecartes, info).toBeGreaterThanOrEqual(5);
   expect(e.souffle, info).toBeGreaterThan(1.5);
+});
+
+// La carte graphique peut lâcher la page (mémoire pleine, pilote relancé) : la ville revenait noire
+// et déchirée. La partie est mise de côté, la page se recharge et l'on repart du même endroit.
+test("la carte graphique lâche la page : le jeu se recharge et la partie reprend au même endroit, avec le même argent", async ({
+  page,
+}) => {
+  test.setTimeout(420_000);
+  type Jeu = {
+    renderer: { setAnimationLoop(f: null): void; getContext(): WebGL2RenderingContext };
+    newGame(charger: boolean): void;
+    update(dt: number): void;
+    state: string;
+    money: number;
+    player: { x: number; z: number };
+    safeGround: { land(o: { x: number; z: number }, motif: string): void };
+  };
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  await expect(page.locator("#btn-continue")).toBeHidden();
+  const avant = await page.evaluate(() => {
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    for (let i = 0; i < 10; i++) jeu.update(1 / 60);
+    jeu.money = 4321;
+    jeu.player.x += 60;
+    jeu.player.z += 30;
+    jeu.safeGround.land(jeu.player, "essai");
+    return { x: jeu.player.x, z: jeu.player.z };
+  });
+  const recharge = page.waitForEvent("load", { timeout: 60_000 });
+  await page.evaluate(() => {
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.getContext().getExtension("WEBGL_lose_context")?.loseContext();
+  });
+  await recharge;
+  const reprendre = page.locator("#btn-continue");
+  await expect(reprendre).toBeVisible({ timeout: 120_000 });
+  await expect(reprendre).toHaveText("Reprendre la partie");
+  const apres = await page.evaluate(() => {
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    document.getElementById("btn-continue")?.click();
+    return { etat: jeu.state, argent: jeu.money, x: jeu.player.x, z: jeu.player.z };
+  });
+  expect(apres.etat).toBe("play");
+  expect(apres.argent).toBe(4321);
+  expect(Math.hypot(apres.x - avant.x, apres.z - avant.z)).toBeLessThan(2);
 });
