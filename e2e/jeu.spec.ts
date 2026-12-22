@@ -7236,3 +7236,169 @@ test("une mission ratée reprend au dernier point de contrôle, et la dernière 
   expect(fin.encore, info).toBeNull();
   expect(fin.index, info).toBe(10);
 });
+
+// Les commandes au vrai clavier : Tab maintenu (l'appareil le répète) ouvre la roue des armes et
+// n'envoie plus la page dans la barre du navigateur ; le M d'un clavier français ouvre la carte ;
+// un geste de trackpad (des dizaines d'événements) ne change d'arme qu'une ou deux fois ; une
+// touche relâchée pendant Cmd ne reste pas enfoncée ; la touche affichée est celle qui agit.
+test("les commandes : roue des armes à Tab maintenu, clavier français, trackpad, touche affichée et page des commandes", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  type Voiture = {
+    x: number;
+    z: number;
+    heading: number;
+    halfW: number;
+    speed: number;
+    driver: unknown;
+    isBoat?: boolean;
+    def: { bike?: boolean };
+  };
+  type Jeu = {
+    renderer: { setAnimationLoop(f: null): void };
+    gfx: { render(): void };
+    newGame(charger: boolean): void;
+    update(dt: number): void;
+    frame(): void;
+    lastT: number;
+    god: boolean;
+    paused: boolean;
+    vehicles: (Voiture & {
+      constructor: new (t: string, x: number, z: number, a: number) => Voiture;
+    })[];
+    addVehicle(v: Voiture): void;
+    police: { crime(): void; setWanted(n: number): void };
+    hud: { mapOpen: boolean };
+    input: { down: Set<string>; wheelOpen?: boolean };
+    player: {
+      x: number;
+      z: number;
+      speed: number;
+      weapon: string;
+      vehicle: unknown;
+      giveWeapon(id: string, n: number): void;
+    };
+  };
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  await page.evaluate(() => {
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    // (l'image n'est pas jugée ici : aucune n'est dessinée)
+    jeu.gfx.render = () => {};
+    jeu.god = true;
+    jeu.police.crime = () => {};
+    jeu.police.setWanted = () => {};
+  });
+  // La page des commandes, par situation.
+  const commandes = page.locator("#title .controls");
+  await expect(commandes.getByRole("tab")).toHaveCount(7);
+  await commandes.getByRole("tab", { name: "Voiture" }).click();
+  await expect(commandes).toContainText("frein à main");
+  await page.locator("#btn-new").click();
+  const pas = (n: number) =>
+    page.evaluate((k) => {
+      const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+      for (let i = 0; i < k; i++) {
+        jeu.lastT = performance.now() - 1000 / 60;
+        jeu.frame();
+      }
+    }, n);
+  const etat = () =>
+    page.evaluate(() => {
+      const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+      return {
+        arme: jeu.player.weapon,
+        pause: jeu.paused,
+        carte: jeu.hud.mapOpen,
+        roue: getComputedStyle(document.getElementById("wheel")!).display !== "none",
+        touches: [...jeu.input.down],
+        vitesse: jeu.player.speed,
+        voiture: jeu.player.vehicle !== null,
+      };
+    });
+  await pas(10);
+  await page.evaluate(() => {
+    const pl = (window as unknown as { __gtp: Jeu }).__gtp.player;
+    for (const arme of ["pistol", "smg", "rifle", "bat"]) pl.giveWeapon(arme, 60);
+  });
+  // 1. La roue : Tab tenu et répété vingt fois, puis la quatrième arme au chiffre.
+  await page.keyboard.down("Tab");
+  for (let i = 0; i < 20; i++) await page.keyboard.down("Tab");
+  await pas(4);
+  const tenue = await etat();
+  expect(tenue.roue, JSON.stringify(tenue)).toBe(true);
+  expect(tenue.pause).toBe(false);
+  await page.keyboard.up("Tab");
+  await pas(4);
+  const lachee = await etat();
+  expect(lachee.roue).toBe(false);
+  expect(lachee.pause).toBe(false);
+  await page.keyboard.press("Digit2");
+  await pas(2);
+  expect((await etat()).arme).toBe("pistol");
+  // 2. Un geste de trackpad : trente événements d'affilée.
+  const changements = await page.evaluate(() => {
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    let n = 0;
+    let avant = jeu.player.weapon;
+    for (let i = 0; i < 30; i++) {
+      const y = i < 6 ? 4 + i * 6 : Math.max(1, 40 - (i - 6) * 1.7);
+      window.dispatchEvent(new WheelEvent("wheel", { deltaY: y, cancelable: true }));
+      jeu.lastT = performance.now() - 1000 / 60;
+      jeu.frame();
+      if (jeu.player.weapon !== avant) n++;
+      avant = jeu.player.weapon;
+    }
+    return n;
+  });
+  expect(changements).toBeGreaterThan(0);
+  expect(changements).toBeLessThan(5);
+  // 3. Le M d'un clavier français (à la place du point-virgule américain).
+  const touche = (code: string, lettre: string) =>
+    page.evaluate(
+      ([c, l]) => {
+        for (const t of ["keydown", "keyup"])
+          document.body.dispatchEvent(
+            new KeyboardEvent(t, { code: c, key: l, bubbles: true, cancelable: true }),
+          );
+      },
+      [code, lettre],
+    );
+  await touche("KeyM", ",");
+  await pas(2);
+  expect((await etat()).carte).toBe(false);
+  await touche("Semicolon", "m");
+  await pas(2);
+  expect((await etat()).carte).toBe(true);
+  await touche("Semicolon", "m");
+  await pas(2);
+  expect((await etat()).carte).toBe(false);
+  // 4. Cmd : macOS ne dit pas que la touche a été relâchée.
+  await page.keyboard.down("KeyW");
+  await page.keyboard.down("Meta");
+  await page.evaluate(() => {
+    window.dispatchEvent(new KeyboardEvent("keyup", { code: "MetaLeft", key: "Meta" }));
+  });
+  await pas(1);
+  expect((await etat()).touches).toEqual([]);
+  await page.keyboard.up("Meta");
+  await page.keyboard.up("KeyW");
+  // 5. À côté d'une voiture, F est affiché, et F y monte.
+  await page.evaluate(() => {
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    const pl = jeu.player;
+    const V = jeu.vehicles.find((v) => !v.isBoat && !v.def.bike)!.constructor;
+    for (const v of jeu.vehicles) if (Math.hypot(v.x - pl.x, v.z - pl.z) < 12) v.x += 400;
+    const v = new V("citadine", pl.x + 1.7, pl.z, 0);
+    jeu.addVehicle(v);
+  });
+  await pas(20);
+  const aide = page.locator("#prompts .row").first();
+  await expect(aide).toContainText("citadine");
+  await expect(aide.locator("kbd")).toHaveText("F");
+  await page.keyboard.press("KeyF");
+  await pas(240);
+  expect((await etat()).voiture).toBe(true);
+});
