@@ -783,34 +783,42 @@ test("une roue arrachée dans un choc roule seule et la voiture frotte sur son d
         piece.position.y < 0.45 && !jeu.grid.blocked(piece.position.x, piece.position.z);
       return { v, kmh, parLeChoc, i, piece, course, auSol, axeY };
     };
+    // Le coin sans roue, plus bas que l'autre coin du même essieu, puis la marche arrière sur le
+    // disque : il frotte en étincelles (le conducteur passé par le pare-brise reprend le volant).
+    const reculer = (v: Voiture, i: number, piece: Piece) => {
+      const Vecteur = piece.position.constructor as new () => Point;
+      const coin = (k: number) => v.wheels[k].getWorldPosition(new Vecteur()).y;
+      const autre = i < 2 ? 1 - i : 5 - i;
+      const affaisse = coin(autre) - coin(i);
+      if (jeu.player.vehicle !== v) {
+        jeu.player.x = v.x;
+        jeu.player.z = v.z + 2;
+        jeu.player.enterVehicle(v);
+        for (let j = 0; j < 300 && v.driver !== "player"; j++) jeu.update(1 / 30);
+      }
+      // (le moteur a pu caler dans le choc : il est reparti)
+      v.stalled = false;
+      const etincelles0 = jeu.effects.rimPts ? jeu.effects.rimPts.userData.n : 0;
+      jeu.input.down.add("KeyS");
+      let recul = 0;
+      for (let j = 0; j < 90; j++) {
+        jeu.update(1 / 30);
+        recul = Math.max(recul, v.speed * 3.6);
+      }
+      jeu.input.down.clear();
+      const etincelles = (jeu.effects.rimPts ? jeu.effects.rimPts.userData.n : 0) - etincelles0;
+      return { affaisse, recul, etincelles };
+    };
+    // (rejoué aussi quand la voiture reste coincée contre l'immeuble et ne peut pas reculer)
     let r = await choc();
-    for (let k = 0; k < 2 && r.piece && !(r.course > 0.5 && r.auSol); k++) r = await choc();
-    const { v, kmh, parLeChoc, i, piece, course, auSol, axeY } = r;
-    if (!piece) return { kmh, parLeChoc, arrachee: false };
-    // Le coin sans roue, plus bas que l'autre coin du même essieu.
-    const Vecteur = piece.position.constructor as new () => Point;
-    const coin = (k: number) => v.wheels[k].getWorldPosition(new Vecteur()).y;
-    const autre = i < 2 ? 1 - i : 5 - i;
-    const affaisse = coin(autre) - coin(i);
-    // En marche arrière sur le disque : il frotte en étincelles (le conducteur passé par le
-    // pare-brise reprend le volant).
-    if (jeu.player.vehicle !== v) {
-      jeu.player.x = v.x;
-      jeu.player.z = v.z + 2;
-      jeu.player.enterVehicle(v);
-      for (let j = 0; j < 300 && v.driver !== "player"; j++) jeu.update(1 / 30);
+    let m = r.piece ? reculer(r.v, r.i, r.piece) : null;
+    for (let k = 0; k < 2 && m && !(r.course > 0.5 && r.auSol && m.recul > 15); k++) {
+      r = await choc();
+      m = r.piece ? reculer(r.v, r.i, r.piece) : null;
     }
-    // (le moteur a pu caler dans le choc : il est reparti)
-    v.stalled = false;
-    const etincelles0 = jeu.effects.rimPts ? jeu.effects.rimPts.userData.n : 0;
-    jeu.input.down.add("KeyS");
-    let recul = 0;
-    for (let j = 0; j < 90; j++) {
-      jeu.update(1 / 30);
-      recul = Math.max(recul, v.speed * 3.6);
-    }
-    jeu.input.down.clear();
-    const etincelles = (jeu.effects.rimPts ? jeu.effects.rimPts.userData.n : 0) - etincelles0;
+    const { v, kmh, parLeChoc, course, auSol, axeY } = r;
+    if (!m) return { kmh, parLeChoc, arrachee: false };
+    const { affaisse, recul, etincelles } = m;
     v.repairBody();
     return {
       kmh,
@@ -2864,7 +2872,14 @@ test("un pare-chocs arraché pend, racle la route en étincelles et reste sur la
       removeVehicle(v: Voiture): void;
       input: { down: Set<string> };
       vehicles: Voiture[];
-      player: { x: number; z: number; enterVehicle(v: Voiture): void };
+      player: {
+        x: number;
+        z: number;
+        vehicle: Voiture | null;
+        enterVehicle(v: Voiture): void;
+      };
+      god: boolean;
+      police: { crime: unknown };
       bodies: { ready: boolean; broken?: boolean };
       effects: { rimPts?: { visible: boolean } };
       grid: { blocked(x: number, z: number): boolean };
@@ -2872,6 +2887,9 @@ test("un pare-chocs arraché pend, racle la route en étincelles et reste sur la
     const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
     jeu.renderer.setAnimationLoop(null);
     jeu.newGame(false);
+    // (ni blessure ni arrestation : seul le pare-chocs est jugé)
+    jeu.god = true;
+    jeu.police.crime = () => {};
     const pause = () => new Promise((r) => setTimeout(r, 0));
     for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
       jeu.update(1 / 30);
@@ -2912,7 +2930,14 @@ test("un pare-chocs arraché pend, racle la route en étincelles et reste sur la
     for (let j = 0; j < 60; j++) jeu.update(1 / 30);
     const penche = avant.a;
     const pendant = v.parts.length;
-    // Marche arrière : le bout pendant traîne sur la chaussée.
+    // Marche arrière : le bout pendant traîne sur la chaussée. À 70 km/h, le conducteur passe une
+    // fois sur trois par le pare-brise : il reprend le volant.
+    if (jeu.player.vehicle !== v) {
+      jeu.player.x = v.x;
+      jeu.player.z = v.z + 2;
+      jeu.player.enterVehicle(v);
+      for (let j = 0; j < 300 && v.driver !== "player"; j++) jeu.update(1 / 30);
+    }
     v.stalled = false;
     v.health = Math.max(v.health, 400);
     let traine = 0,
@@ -3768,6 +3793,7 @@ test("le vent de Lyon couche les cimes, fait voler feuilles et papiers, renverse
     type Passant = {
       x: number;
       z: number;
+      lostUmb?: boolean;
       umbrellaK: number;
       h: { umbrella?: { visible: boolean; userData: { inside?: boolean } } };
     };
@@ -3880,10 +3906,21 @@ test("le vent de Lyon couche les cimes, fait voler feuilles et papiers, renverse
     W.set(22, Math.PI / 2, 0.45);
     await pas(360);
     const retournes = W.stats.inverted - retournes0;
+    // (la rafale peut aussi jeter le passant à terre avant : son parapluie lui échappe)
+    const arraches = gens.filter((p) => p.lostUmb).length;
     W.set(null);
     pluie.on = false;
     jeu.weather.setMode("auto");
-    return { calme, bise, legers: tous.length, renverses, ouverts, retournes, stats: W.stats };
+    return {
+      calme,
+      bise,
+      legers: tous.length,
+      renverses,
+      ouverts,
+      retournes,
+      arraches,
+      stats: W.stats,
+    };
   });
   const info = JSON.stringify(essai);
   expect(essai.calme.cimes, info).toBeLessThan(2);
@@ -3895,7 +3932,7 @@ test("le vent de Lyon couche les cimes, fait voler feuilles et papiers, renverse
   expect(essai.bise.fort, info).toBeGreaterThan(essai.bise.faible * 1.8);
   expect(essai.bise.leves, info).toBeGreaterThan(5);
   if (essai.legers) expect(essai.renverses, info).toBeGreaterThanOrEqual(1);
-  if (essai.ouverts) expect(essai.retournes, info).toBeGreaterThanOrEqual(1);
+  if (essai.ouverts) expect(essai.retournes + essai.arraches, info).toBeGreaterThanOrEqual(1);
 });
 
 // Le feu dans le vent : la fumée d'une épave en feu monte sur sa chaleur et se couche sous le vent
@@ -5344,6 +5381,8 @@ test("à l'aube de décembre les pare-brise des voitures garées sont givrés pa
     type Jeu = {
       renderer: { setAnimationLoop(f: null): void };
       newGame(charger: boolean): void;
+      police: { crime(...a: unknown[]): void };
+      god: boolean;
       update(dt: number): void;
       addVehicle(v: Voiture): void;
       removeVehicle(v: Voiture): void;
@@ -5371,6 +5410,10 @@ test("à l'aube de décembre les pare-brise des voitures garées sont givrés pa
       jeu.update(1 / 30);
       await pause();
     }
+    // (ni blessé ni arrêté en cours d'essai : le héros emmené, la voiture perd son conducteur et
+    // les essuie-glaces s'arrêtent)
+    jeu.god = true;
+    jeu.police.crime = () => {};
     const F = jeu.frost,
       M = jeu.weather,
       N = jeu.snow;
@@ -5745,6 +5788,8 @@ test("le vent soulève les stores bannes et fait claquer leur lambrequin, le cap
       wind: { set(u: number | null, a?: number, sig?: number): void };
       player: { x: number; z: number };
       bodies: { ready: boolean; broken?: boolean };
+      police: { crime(...a: unknown[]): void };
+      god: boolean;
       hanging: {
         A: {
           n: number;
@@ -5778,6 +5823,10 @@ test("le vent soulève les stores bannes et fait claquer leur lambrequin, le cap
       jeu.update(1 / 30);
       await pause();
     }
+    // (ni blessé ni arrêté pendant la tempête : enfermé au poste, l'horloge saute et les stores
+    // repartent de zéro)
+    jeu.god = true;
+    jeu.police.crime = () => {};
     // Un lundi de décembre en fin de matinée : les cafés sont ouverts, leurs stores sortis.
     jeu.sky.date = new Date(2026, 11, 21, 12);
     jeu.sky.time = 11.5;
@@ -6266,9 +6315,14 @@ test("les cheveux longs bougent : une queue de cheval rebondit à la course, par
       }
       return { moy: s / n, max: m };
     };
-    // 1. Debout, l'air calme : au repos.
+    // 1. Debout, l'air calme : au repos. (Le balancement du départ met deux secondes à s'éteindre
+    // et un mouvement de tête relance la mèche : on garde le moment le plus calme.)
     await ecart(60);
-    const repos = await ecart(40);
+    let repos = await ecart(40);
+    for (let i = 0; i < 7; i++) {
+      const r = await ecart(40);
+      if (r.max < repos.max) repos = r;
+    }
     // 2. Elle court : la queue de cheval traîne et rebondit.
     vitesse = 4.8;
     const course = await ecart(90);
@@ -6327,7 +6381,7 @@ test("les affaires des passants : un sac se balance à la main et sous le vent, 
     type V3 = { x: number; y: number; z: number };
     type Sac = {
       slot: string;
-      sw?: { dev: number; P: V3; live: boolean };
+      sw?: { dev: number; P: V3; A0: V3; live: boolean };
       mesh: { parent: unknown };
     };
     type Pieton = {
@@ -6451,26 +6505,33 @@ test("les affaires des passants : un sac se balance à la main et sous le vent, 
       return m;
     };
     // 1. Debout au calme, puis elle court, puis s'arrête net : le sac en papier se balance.
+    // (le balancement du départ met deux secondes à s'éteindre et un geste relance le sac : on
+    // garde le moment le plus calme)
     await ecart(60);
-    const repos = await ecart(30);
+    let repos = await ecart(30);
+    for (let i = 0; i < 9; i++) repos = Math.min(repos, await ecart(30));
     vitesse = 4.5;
     await ecart(60);
     vitesse = 0;
     const arret = await ecart(40);
-    await ecart(90);
-    // 2. Vent de travers de 12 m/s vers +x : le sac part sous le vent.
-    const versX = () => (sac.sw ? sac.sw.P.x - jo.x : 0);
+    await ecart(240);
+    // 2. Vent de travers de 12 m/s vers +x : le sac part sous le vent. (Moyennes sur quatre
+    // secondes, soit plusieurs balancements.)
+    // (mesuré depuis la main qui le tient, qui bouge elle aussi)
+    const versX = () => (sac.sw ? sac.sw.P.x - sac.sw.A0.x : 0);
     let calme = 0;
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 240; i++) {
       image();
-      calme += versX() / 20;
+      calme += versX() / 240;
+      if (i % 10 === 0) await pause();
     }
     jeu.wind.set(12, 0, 0.2);
     await ecart(90);
     let venteux = 0;
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 240; i++) {
       image();
-      venteux += versX() / 30;
+      venteux += versX() / 240;
+      if (i % 10 === 0) await pause();
     }
     jeu.wind.set(0.2, 0, 0.1);
     await ecart(60);
@@ -6716,4 +6777,233 @@ test("sous la pluie rien ne tombe sous un store ni sous une voiture garée : le 
   // (sous la neige : sa place reste nue, la rue blanche)
   expect(e.neigeVoiture, info).toBeLessThan(0.3);
   expect(e.neigeLibre, info).toBeGreaterThan(0.7);
+});
+
+test("une douille éjectée tombe à droite du tireur, rebondit et reste au sol, un mur l'arrête, le chargeur vide tombe au rechargement, une roue et une explosion balaient ce qui traîne", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 320, height: 180 });
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const essai = await page.evaluate(async () => {
+    type V3 = { x: number; y: number; z: number };
+    type Objet = { p: V3; v: V3; fly: boolean; gone?: boolean; hits: number };
+    type Lot = { userData: { pieces: Objet[] } };
+    type Voiture = {
+      x: number;
+      y: number;
+      z: number;
+      vx: number;
+      vz: number;
+      heading: number;
+      speed: number;
+      removed?: boolean;
+      isBoat?: boolean;
+      def: { bike?: boolean };
+      wheels: { parent: { position: V3 } }[];
+    };
+    type Jeu = {
+      renderer: { setAnimationLoop(f: null): void };
+      newGame(charger: boolean): void;
+      update(dt: number): void;
+      time: number;
+      camera: { position: V3 & { set(x: number, y: number, z: number): void } };
+      gfx: { poses(): void };
+      grid: { type(x: number, z: number): number; blocked(x: number, z: number): boolean };
+      bodies: { ready: boolean; broken?: boolean };
+      police: { crime(...a: unknown[]): void };
+      god: boolean;
+      input: { aiming(): boolean; firing(): boolean; clicked: number };
+      weapons: { cd: number; reloadT: number; reload(): void };
+      vehicles: Voiture[];
+      bits: {
+        init(): void;
+        update(dt: number): void;
+        blast(x: number, y: number, z: number, r: number): void;
+        add(lot: Lot, o: object): Objet;
+        pools: Record<string, Lot>;
+        lying: number;
+        stats: { cases: number; mags: number; wheels: number };
+      };
+      player: {
+        x: number;
+        z: number;
+        heading: number;
+        weapon: string;
+        ammo: Record<string, { clip: number; reserve: number }>;
+      };
+    };
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    const THREE = (
+      window as unknown as {
+        __THREE: {
+          Vector3: new (x?: number, y?: number, z?: number) => V3;
+          Quaternion: new () => object;
+        };
+      }
+    ).__THREE;
+    jeu.renderer.setAnimationLoop(null);
+    const P = WebGL2RenderingContext.prototype as unknown as Record<string, unknown>;
+    for (const k of [
+      "drawElements",
+      "drawArrays",
+      "drawElementsInstanced",
+      "drawArraysInstanced",
+      "drawRangeElements",
+    ])
+      P[k] = () => {};
+    jeu.newGame(false);
+    const pause = () => new Promise((r) => setTimeout(r, 0));
+    const images = async (n: number) => {
+      for (let i = 0; i < n; i++) {
+        jeu.update(1 / 60);
+        jeu.gfx.poses();
+        if (i % 10 === 0) await pause();
+      }
+    };
+    for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
+      jeu.update(1 / 30);
+      if (i % 8 === 0) await pause();
+    }
+    const pl = jeu.player,
+      B = jeu.bits;
+    jeu.police.crime = () => {};
+    jeu.god = true;
+    // 1. Un coup de pistolet : la douille part à droite et reste au sol.
+    pl.ammo.pistol = { clip: 6, reserve: 12 };
+    pl.weapon = "pistol";
+    let feu = false;
+    jeu.input.aiming = () => true;
+    Object.defineProperty(jeu.input, "clicked", {
+      get: () => (feu ? 1 : 0),
+      set: () => {},
+      configurable: true,
+    });
+    jeu.weapons.cd = 0;
+    jeu.weapons.reloadT = 0;
+    await images(40);
+    feu = true;
+    await images(1);
+    feu = false;
+    const douille = B.pools.c9.userData.pieces[0];
+    const depart = douille.p.y;
+    let basse = 9,
+      rebond = 0;
+    for (let i = 0; i < 80; i++) {
+      await images(1);
+      basse = Math.min(basse, douille.p.y);
+      if (basse < 0.05) rebond = Math.max(rebond, douille.p.y);
+    }
+    // (tirée encore 4 s : elle ne disparaît plus)
+    await images(240);
+    const cote =
+      -Math.cos(pl.heading) * (douille.p.x - pl.x) + Math.sin(pl.heading) * (douille.p.z - pl.z);
+    const pose = { y: douille.p.y, bouge: douille.fly, partie: !!douille.gone };
+    // 2. Le chargeur vide.
+    pl.ammo.pistol.clip = 0;
+    jeu.weapons.reload();
+    await images(240);
+    const chargeur = B.pools.magP.userData.pieces[0];
+    const mag = { n: B.stats.mags, y: chargeur ? chargeur.p.y : -1 };
+    // Les cas suivants : la physique des douilles seule, la ville arrêtée.
+    const seule = (n: number, f?: () => void) => {
+      for (let i = 0; i < n; i++) {
+        if (f) f();
+        B.update(1 / 60);
+      }
+    };
+    const jette = (x: number, y: number, z: number, vx: number, vy: number, vz: number) =>
+      B.add(B.pools.c9, {
+        rigid: true,
+        p: new THREE.Vector3(x, y, z),
+        v: new THREE.Vector3(vx, vy, vz),
+        q: new THREE.Quaternion(),
+        w: new THREE.Vector3(12, 3, 9),
+        hits: 0,
+      });
+    // 3. Lancée contre un immeuble : elle n'entre pas dedans.
+    let mur: { x: number; z: number } | null = null;
+    for (let r = 1; r < 150 && !mur; r++)
+      for (let a = 0; a < 6.28 && !mur; a += 0.1) {
+        const x = Math.floor(pl.x + Math.cos(a) * r) + 0.5,
+          z = Math.floor(pl.z + Math.sin(a) * r) + 0.5;
+        if (jeu.grid.type(x, z) !== 2) continue;
+        if ([1, 2, 3].every((d) => !jeu.grid.blocked(x - d, z))) mur = { x, z };
+      }
+    if (!mur) throw new Error("aucun mur près du héros");
+    jeu.camera.position.set(mur.x, 3, mur.z);
+    const contre = jette(mur.x - 1.5, 1.3, mur.z, 5, 1, 0);
+    let entree = -9;
+    seule(300, () => (entree = Math.max(entree, contre.p.x - (mur!.x - 0.5))));
+    // 4. Une voiture roule sur une rangée de douilles.
+    const v = jeu.vehicles.find(
+      (c) => !c.removed && !c.isBoat && !c.def.bike && c.wheels.length >= 4,
+    );
+    if (!v) throw new Error("aucune voiture");
+    let lieu: { x: number; z: number } | null = null;
+    for (let r = 0; r < 300 && !lieu; r += 4)
+      for (let a = 0; a < 6.28 && !lieu; a += 0.2) {
+        const x = pl.x + Math.cos(a) * r,
+          z = pl.z + Math.sin(a) * r;
+        let libre = true;
+        for (let d = -4; d <= 14 && libre; d++)
+          for (const l of [-3, -1, 0, 1, 3]) if (jeu.grid.blocked(x + l, z + d)) libre = false;
+        if (libre) lieu = { x, z };
+      }
+    if (!lieu) throw new Error("aucun lieu dégagé");
+    const L = lieu;
+    v.x = L.x;
+    v.y = 0;
+    v.z = L.z - 2;
+    v.heading = 0;
+    v.vx = v.vz = 0;
+    v.speed = 0;
+    const roue = v.wheels[0].parent.position.x;
+    jeu.camera.position.set(L.x, 4, L.z);
+    const rangee: Objet[] = [];
+    for (let i = 0; i < 12; i++) rangee.push(jette(L.x + roue, 0.03, L.z + 2 + i * 0.4, 0, 0, 0));
+    seule(240);
+    const avant = rangee.map((b) => [b.p.x, b.p.z]);
+    const w0 = B.stats.wheels;
+    v.speed = v.vz = 10;
+    seule(60, () => (v.z += 10 / 60));
+    v.speed = v.vz = 0;
+    v.x += 40;
+    seule(300);
+    const ecartes = rangee.filter(
+      (b, i) => Math.hypot(b.p.x - avant[i][0], b.p.z - avant[i][1]) > 0.3,
+    ).length;
+    const roues = B.stats.wheels - w0;
+    // 5. Une explosion les souffle.
+    const l0 = rangee.map((b) => Math.hypot(b.p.x - L.x, b.p.z - (L.z + 3)));
+    B.blast(L.x, 0.3, L.z + 3, 7.5);
+    seule(400);
+    const souffle = rangee.reduce(
+      (m, b, i) => Math.max(m, Math.hypot(b.p.x - L.x, b.p.z - (L.z + 3)) - l0[i]),
+      0,
+    );
+    return { depart, basse, rebond, cote, pose, mag, entree, roues, ecartes, souffle };
+  });
+  const info = JSON.stringify(essai);
+  const e = essai;
+  // (elle sort de l'arme à hauteur d'épaule, à droite, touche le sol et rebondit)
+  expect(e.depart, info).toBeGreaterThan(1);
+  expect(e.basse, info).toBeLessThan(0.03);
+  expect(e.rebond, info).toBeGreaterThan(0.015);
+  expect(e.cote, info).toBeGreaterThan(0.8);
+  // (cinq secondes plus tard elle est toujours là, couchée)
+  expect(e.pose.partie, info).toBe(false);
+  expect(e.pose.bouge, info).toBe(false);
+  expect(e.pose.y, info).toBeLessThan(0.02);
+  // (le chargeur vide est au sol)
+  expect(e.mag.n, info).toBeGreaterThanOrEqual(1);
+  expect(e.mag.y, info).toBeGreaterThan(0);
+  expect(e.mag.y, info).toBeLessThan(0.08);
+  // (le mur l'arrête)
+  expect(e.entree, info).toBeLessThan(0.05);
+  // (les roues, puis le souffle, en déplacent)
+  expect(e.roues, info).toBeGreaterThanOrEqual(6);
+  expect(e.ecartes, info).toBeGreaterThanOrEqual(5);
+  expect(e.souffle, info).toBeGreaterThan(1.5);
 });
