@@ -6430,7 +6430,7 @@ test("les affaires des passants : un sac se balance à la main et sous le vent, 
         on: boolean;
         count: number;
         byKind: Record<string, number>;
-        ours: { d: Piece; kind: string }[];
+        ours: { d: Piece; kind: string; owner: unknown }[];
         throwMesh(m: unknown, kind: string, v: V3, s: V3, owner: unknown): Piece | null;
       };
       partner: { make(x: number, z: number, tenue: object, nom: string): Pieton };
@@ -6556,7 +6556,8 @@ test("les affaires des passants : un sac se balance à la main et sous le vent, 
     const restes = jo.h.carry.filter((c) => c.slot === "handL" || c.slot === "side").length;
     await images(240);
     const objets = jeu.belongings.ours
-      .filter((o) => o.kind === "paperbag" || o.kind === "handbag")
+      // (les sacs de Jo seulement : un autre passant renversé ailleurs lâche aussi les siens)
+      .filter((o) => o.owner === jo && (o.kind === "paperbag" || o.kind === "handbag"))
       .map((o) => (o.d.piece ? { y: o.d.piece.position.y, dz: o.d.piece.position.z - L.z } : null))
       .filter((o): o is { y: number; dz: number } => !!o);
     // 4. Un parapluie ouvert au sol, puis une tempête de 14 m/s vers +z : il s'envole sous le vent.
