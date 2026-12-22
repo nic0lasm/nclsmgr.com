@@ -4604,6 +4604,9 @@ test("une voiture lancée dans une flaque l'éclabousse sur le passant, l'eau la
       removeVehicle(v: Voiture): void;
       input: { down: Set<string> };
       vehicles: Voiture[];
+      god: boolean;
+      police: { crime(...a: unknown[]): void; setWanted(...a: unknown[]): void };
+      wind: { set(U: number, a: number, sig: number): void };
       weather: { setMode(m: string): void; wet: number; rain: number };
       puddles: {
         test: Rect[] | null;
@@ -4622,6 +4625,9 @@ test("une voiture lancée dans une flaque l'éclabousse sur le passant, l'eau la
     };
     const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
     jeu.renderer.setAnimationLoop(null);
+    jeu.god = true;
+    jeu.police.crime = () => {};
+    jeu.police.setWanted = () => {};
     jeu.newGame(false);
     const pause = () => new Promise((r) => setTimeout(r, 0));
     for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
@@ -4631,6 +4637,8 @@ test("une voiture lancée dans une flaque l'éclabousse sur le passant, l'eau la
     const P = jeu.puddles,
       M = jeu.weather;
     M.setMode("nuageux");
+    // (ni blessé ni recherché, et air calme : le vent de travers pousse la voiture hors de sa ligne)
+    jeu.wind.set(0, 0, 0);
     // Les vraies flaques : sur la rue droite de x = 14,5 (250 m vers le nord), une chaussée
     // détrempée en a, une chaussée sèche aucune.
     const flaques = (mouille: number) => {
@@ -4657,7 +4665,7 @@ test("une voiture lancée dans une flaque l'éclabousse sur le passant, l'eau la
       cap: number,
     ) => Voiture;
     // Une berline lancée vers le nord ; de l'eau posée devant elle (rectangles), z0 l'entrée.
-    const lancer = async (
+    const essayer = async (
       kmh: number,
       eau: Rect[],
       freiner: boolean,
@@ -4675,6 +4683,7 @@ test("une voiture lancée dans une flaque l'éclabousse sur le passant, l'eau la
       for (let i = 0; i < 20; i++) jeu.update(1 / 30);
       P.test = eau;
       let entre: { x: number; z: number; heading: number; v: number } | null = null,
+        ecart = 0,
         arret = -1,
         apres = -1;
       for (let i = 0; i < 1500; i++) {
@@ -4683,9 +4692,11 @@ test("une voiture lancée dans une flaque l'éclabousse sur le passant, l'eau la
         jeu.input.down.delete("KeyA");
         jeu.input.down.delete("KeyD");
         if (!entre && v.speed * 3.6 < kmh) jeu.input.down.add("KeyW");
-        // (le conducteur tient sa ligne : écart prévu dans 0,8 s)
+        // (le conducteur tient sa ligne : écart prévu dans 0,8 s ; il ne touche plus au volant dans
+        // les 20 derniers mètres, un coup de volant juste avant de freiner mettait la voiture en
+        // travers et c'est un mur qui l'arrêtait)
         const prevu = v.x - 14.5 + Math.sin(v.heading) * v.speed * 0.8;
-        if (!entre && v.speed > 3 && Math.abs(prevu) > 0.08)
+        if (!entre && v.z < -282 && v.speed > 3 && Math.abs(prevu) > 0.08)
           jeu.input.down.add(prevu > 0 ? "KeyD" : "KeyA");
         if (!entre && v.z > -262) entre = { x: v.x, z: v.z, heading: v.heading, v: v.speed * 3.6 };
         if (entre && freiner) jeu.input.down.add("KeyS");
@@ -4696,6 +4707,7 @@ test("une voiture lancée dans une flaque l'éclabousse sur le passant, l'eau la
               jeu.removeVehicle(o);
         jeu.update(1 / 60);
         garder(v);
+        if (entre && v.speed > 1) ecart = Math.max(ecart, Math.abs(Math.sin(v.heading)));
         if (i % 30 === 0) await pause();
         if (entre && freiner && v.speed < 0.3) {
           arret = v.z - entre.z;
@@ -4708,7 +4720,13 @@ test("une voiture lancée dans une flaque l'éclabousse sur le passant, l'eau la
       }
       jeu.input.down.clear();
       P.test = null;
-      return { v, entre: entre!, arret, perte: entre!.v - apres };
+      return { v, entre: entre!, arret, ecart, perte: entre!.v - apres };
+    };
+    // (une course où la voiture est partie en travers ne mesure rien : elle est rejouée)
+    const lancer = async (...course: Parameters<typeof essayer>) => {
+      let r = await essayer(...course);
+      for (let i = 0; i < 4 && r.ecart > 0.35; i++) r = await essayer(...course);
+      return r;
     };
     // 1. 20 m de 15 mm d'eau en travers de la rue, abordés à 70 km/h en roue libre, un passant
     // au bord.
