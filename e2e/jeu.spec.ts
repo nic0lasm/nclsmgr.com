@@ -7086,3 +7086,124 @@ test("la carte graphique lâche la page : le jeu se recharge et la partie repren
   expect(apres.argent).toBe(4321);
   expect(Math.hypot(apres.x - avant.x, apres.z - avant.z)).toBeLessThan(2);
 });
+
+// Mission ratée : on la reprend au dernier point de contrôle au lieu de tout refaire depuis le bar
+// de Lulu. Et la finale, qui plantait à l'approche du Baron, va jusqu'au bout.
+test("une mission ratée reprend au dernier point de contrôle, et la dernière mission se termine", async ({
+  page,
+}) => {
+  test.setTimeout(420_000);
+  type Lieu = { x: number; z: number };
+  type Homme = Lieu & { dead: boolean; damage(n: number, par: string): void };
+  type Active = {
+    step: number;
+    def: { id: string };
+    d: { boss: Lieu & { health: number; maxHealth: number }; baron: Lieu; goons: Homme[] };
+  };
+  type Jeu = {
+    renderer: { setAnimationLoop(f: null): void };
+    newGame(charger: boolean): void;
+    update(dt: number): void;
+    god: boolean;
+    money: number;
+    paused: boolean;
+    errors?: Map<string, number>;
+    input: { pressed: Set<string>; endFrame(): void };
+    police: { crime(): void; setWanted(n: number): void };
+    player: Lieu & {
+      dead: boolean;
+      armor: number;
+      vehicle: unknown;
+      hurt(n: number): void;
+      exitVehicle(force: boolean): void;
+    };
+    retry: { open: boolean; keys(entrees: unknown): void };
+    missions: { index: number; active: Active | null; start(i: number): void };
+  };
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const pose = await page.evaluate(() => {
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.god = true;
+    jeu.police.crime = () => {};
+    jeu.police.setWanted = () => {};
+    jeu.newGame(false);
+    const pas = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        jeu.update(1 / 60);
+        jeu.input.endFrame();
+      }
+    };
+    pas(30);
+    jeu.missions.index = 9;
+    jeu.missions.start(9);
+    // (le briefing, passé à la touche Entrée)
+    for (let i = 0; i < 40 && jeu.missions.active?.step === 0; i++) {
+      jeu.input.pressed.add("Enter");
+      pas(2);
+    }
+    // (la voiture du Baron hors d'état : ses gros bras sortent, nouveau point de contrôle)
+    const boss = jeu.missions.active!.d.boss;
+    boss.health = boss.maxHealth * 0.4;
+    pas(5);
+    const etape = jeu.missions.active!.step;
+    const pl = jeu.player;
+    const lieu = { x: pl.x, z: pl.z, argent: jeu.money, etape };
+    pl.x += 12;
+    jeu.god = false;
+    pl.armor = 0;
+    pl.hurt(9999);
+    jeu.god = true;
+    return { ...lieu, mort: pl.dead, active: jeu.missions.active !== null };
+  });
+  expect(pose.etape).toBe(3);
+  expect(pose.mort).toBe(true);
+  expect(pose.active).toBe(false);
+  // L'écran noir, et le choix.
+  const ecran = page.locator("#retry");
+  await expect(ecran).toBeVisible({ timeout: 60_000 });
+  await expect(ecran).toContainText("La chute du Baron");
+  await ecran.getByText("Reprendre au point de contrôle").click();
+  await expect(ecran).toBeHidden();
+  const fin = await page.evaluate(() => {
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    const pl = jeu.player;
+    const a = jeu.missions.active;
+    const reprise = {
+      etape: a?.step,
+      gros: a?.d.goons.length ?? 0,
+      mort: pl.dead,
+      pause: jeu.paused,
+      x: pl.x,
+      z: pl.z,
+      argent: jeu.money,
+    };
+    // Les gros bras à terre, le Baron rejoint à pied, son arrestation écoutée jusqu'au bout.
+    for (let i = 0; i < 400 && jeu.missions.active; i++) {
+      const m = jeu.missions.active;
+      if (m.step === 3) for (const p of m.d.goons) if (!p.dead) p.damage(500, "player");
+      if (m.step === 4) {
+        if (pl.vehicle) pl.exitVehicle(true);
+        pl.x = m.d.baron.x + 1;
+        pl.z = m.d.baron.z;
+      }
+      if (m.step === 6) jeu.input.pressed.add("Enter");
+      for (let k = 0; k < 3; k++) {
+        jeu.update(1 / 60);
+        jeu.input.endFrame();
+      }
+    }
+    return { reprise, index: jeu.missions.index, encore: jeu.missions.active?.step ?? null };
+  });
+  const info = JSON.stringify({ pose, fin });
+  expect(fin.reprise.etape, info).toBe(3);
+  expect(fin.reprise.gros, info).toBeGreaterThan(0);
+  expect(fin.reprise.mort, info).toBe(false);
+  expect(fin.reprise.pause, info).toBe(false);
+  expect(fin.reprise.argent, info).toBe(pose.argent);
+  expect(Math.hypot(fin.reprise.x - pose.x, fin.reprise.z - pose.z), info).toBeLessThan(5);
+  // L'histoire est finie.
+  expect(fin.encore, info).toBeNull();
+  expect(fin.index, info).toBe(10);
+});
