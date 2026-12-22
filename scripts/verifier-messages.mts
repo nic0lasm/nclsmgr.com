@@ -10,7 +10,7 @@
 //   TITRE_PR, DESCRIPTION_PR    titre et description de la PR
 //
 // Les valeurs ne passent jamais par un shell : git est appelé avec une liste d'arguments.
-// Le journal ne reprend ni le texte des messages ni les adresses : il est public.
+// En cas de refus, le script n'affiche que le commit, la ligne et le motif.
 import { execFileSync } from "node:child_process";
 import { chercherTraces, type Constat } from "../src/lib/messages.ts";
 
