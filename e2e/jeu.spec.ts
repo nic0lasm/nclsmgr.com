@@ -5620,10 +5620,13 @@ test("par un matin froid et humide les pots d'échappement fument blanc, un mote
       player: {
         x: number;
         z: number;
+        vehicle: Voiture | null;
         enterVehicle(v: Voiture): void;
         exitVehicle(force?: boolean): void;
       };
       bodies: { ready: boolean; broken?: boolean };
+      god: boolean;
+      police: { crime(...a: unknown[]): void };
     };
     const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
     jeu.renderer.setAnimationLoop(null);
@@ -5633,6 +5636,9 @@ test("par un matin froid et humide les pots d'échappement fument blanc, un mote
       jeu.update(1 / 30);
       await pause();
     }
+    // (ni blessé ni recherché pendant l'essai : la police sortirait le héros de la voiture)
+    jeu.god = true;
+    jeu.police.crime = () => {};
     const E = jeu.exhaust;
     jeu.sky.date = new Date(2026, 11, 18, 12);
     jeu.sky.time = 8.5;
@@ -5651,8 +5657,8 @@ test("par un matin froid et humide les pots d'échappement fument blanc, un mote
     let v: Voiture | null = null;
     const degager = () => {
       for (const o of [...jeu.vehicles])
-        if (!o.isBoat && o !== v && Math.abs(o.x - 14.5) < 14 && o.z > -420 && o.z < -330)
-          jeu.removeVehicle(o);
+        // (toute autre voiture à moins de 60 m : seules les bouffées de v doivent compter)
+        if (!o.isBoat && o !== v && Math.hypot(o.x - 14.5, o.z + 377.5) < 60) jeu.removeVehicle(o);
     };
     // (la caméra derrière la voiture, qui la regarde : seuls les pots vus fument)
     const camera = () => {
@@ -5664,6 +5670,8 @@ test("par un matin froid et humide les pots d'échappement fument blanc, un mote
         if (i % 10 === 0) degager();
         if (f) f();
         if (v) v.vx = v.vz = 0;
+        // (le héros reste au volant : sorti par un passant ou un agent, le moteur s'arrêterait)
+        if (v && jeu.player.vehicle !== v) jeu.player.enterVehicle(v);
         jeu.update(1 / 60);
         camera();
         if (i % 30 === 0) await pause();
