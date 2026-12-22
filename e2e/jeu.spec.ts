@@ -7028,3 +7028,52 @@ test("une douille éjectée tombe à droite du tireur, rebondit et reste au sol,
   expect(e.ecartes, info).toBeGreaterThanOrEqual(5);
   expect(e.souffle, info).toBeGreaterThan(1.5);
 });
+
+// La carte graphique peut lâcher la page (mémoire pleine, pilote relancé) : la ville revenait noire
+// et déchirée. La partie est mise de côté, la page se recharge et l'on repart du même endroit.
+test("la carte graphique lâche la page : le jeu se recharge et la partie reprend au même endroit, avec le même argent", async ({
+  page,
+}) => {
+  test.setTimeout(420_000);
+  type Jeu = {
+    renderer: { setAnimationLoop(f: null): void; getContext(): WebGL2RenderingContext };
+    newGame(charger: boolean): void;
+    update(dt: number): void;
+    state: string;
+    money: number;
+    player: { x: number; z: number };
+    safeGround: { land(o: { x: number; z: number }, motif: string): void };
+  };
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  await expect(page.locator("#btn-continue")).toBeHidden();
+  const avant = await page.evaluate(() => {
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.newGame(false);
+    for (let i = 0; i < 10; i++) jeu.update(1 / 60);
+    jeu.money = 4321;
+    jeu.player.x += 60;
+    jeu.player.z += 30;
+    jeu.safeGround.land(jeu.player, "essai");
+    return { x: jeu.player.x, z: jeu.player.z };
+  });
+  const recharge = page.waitForEvent("load", { timeout: 60_000 });
+  await page.evaluate(() => {
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.getContext().getExtension("WEBGL_lose_context")?.loseContext();
+  });
+  await recharge;
+  const reprendre = page.locator("#btn-continue");
+  await expect(reprendre).toBeVisible({ timeout: 120_000 });
+  await expect(reprendre).toHaveText("Reprendre la partie");
+  const apres = await page.evaluate(() => {
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    document.getElementById("btn-continue")?.click();
+    return { etat: jeu.state, argent: jeu.money, x: jeu.player.x, z: jeu.player.z };
+  });
+  expect(apres.etat).toBe("play");
+  expect(apres.argent).toBe(4321);
+  expect(Math.hypot(apres.x - avant.x, apres.z - avant.z)).toBeLessThan(2);
+});
