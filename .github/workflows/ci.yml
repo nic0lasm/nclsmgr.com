@@ -12,9 +12,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  qualite:
-    name: Qualité et tests
+  verifications:
+    name: Lint, types, unitaires et build
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,10 +32,64 @@ jobs:
       - run: pnpm test
       - run: pnpm build
       - run: pnpm build:courrier
+
+  # Deux pages du jeu ouvertes en même temps occupent jusqu'à 12 Go sur une machine de 16 Go :
+  # les tests du jeu sont répartis sur trois machines, une page à la fois sur chacune.
+  e2e:
+    name: E2E ${{ matrix.libelle }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - libelle: site
+            partie: site
+            options: ""
+          - libelle: jeu 1/3
+            partie: jeu
+            options: --shard=1/3 --workers=1
+          - libelle: jeu 2/3
+            partie: jeu
+            options: --shard=2/3 --workers=1
+          - libelle: jeu 3/3
+            partie: jeu
+            options: --shard=3/3 --workers=1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
       - name: Préparer le serveur autonome
         run: cp -r .next/static .next/standalone/.next/ && cp -r public .next/standalone/
       - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:e2e
+      - run: pnpm test:e2e ${{ matrix.options }}
+        env:
+          E2E_PARTIE: ${{ matrix.partie }}
+
+  # Nom du contrôle exigé sur main : il ne passe que si tous les jobs ci-dessus ont réussi
+  # (un job annulé, ignoré ou coupé le fait échouer).
+  qualite:
+    name: Qualité et tests
+    needs: [verifications, e2e]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Tous les jobs ont réussi
+        env:
+          VERIFICATIONS: ${{ needs.verifications.result }}
+          E2E: ${{ needs.e2e.result }}
+        run: |
+          echo "Lint, types, unitaires et build : $VERIFICATIONS"
+          echo "E2E : $E2E"
+          test "$VERIFICATIONS" = success && test "$E2E" = success
 
   caddy:
     name: Configuration Caddy

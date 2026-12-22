@@ -27,8 +27,18 @@ if (!process.env.ESPACE_PRIVE_E2E) {
 }
 const dossierPrive = process.env.ESPACE_PRIVE_E2E;
 
+// En CI, l'e2e est réparti sur plusieurs machines (.github/workflows/ci.yml) : E2E_PARTIE=jeu ne
+// garde que les tests du jeu, E2E_PARTIE=site tout le reste, y compris un nouveau fichier.
+const testsDuJeu = ["**/jeu.spec.ts", "**/jeu-images.spec.ts"];
+const partie = process.env.E2E_PARTIE;
+if (partie !== undefined && partie !== "site" && partie !== "jeu") {
+  throw new Error(`E2E_PARTIE vaut « ${partie} » : site ou jeu attendu.`);
+}
+
 export default defineConfig({
   testDir: "e2e",
+  ...(partie === "jeu" ? { testMatch: testsDuJeu } : {}),
+  ...(partie === "site" ? { testIgnore: testsDuJeu } : {}),
   globalSetup: "./e2e/preparation.ts",
   globalTeardown: "./e2e/nettoyage.ts",
   fullyParallel: true,
