@@ -29,9 +29,9 @@ La note signale aussi des indices possibles d'une attaque de ce type, comme des 
 
 ## Ce que cela change pour un chef de projet
 
-Je retiens trois conséquences pour la conduite d'un projet.
+J'en tire trois conséquences pour la conduite d'un projet.
 
-**Le délai de correction devient une exigence contractuelle.** Pour un système exposé, je fais écrire dans le cahier des charges et dans le contrat d'exploitation un délai d'application des correctifs critiques exprimé en heures, avec la procédure d'urgence qui va avec. Un délai qui n'est pas écrit n'est pas tenu.
+**Le délai de correction devient une exigence contractuelle.** Pour un système exposé, je recommande d'écrire dans le cahier des charges et dans le contrat d'exploitation un délai d'application des correctifs critiques exprimé en heures, avec la procédure d'urgence qui va avec. Un délai qui n'est pas écrit n'est pas tenu.
 
 **L'exposition se décide en conception.** Chaque service ouvert sur Internet doit avoir une raison d'être et un responsable. Une interface d'administration joignable depuis l'extérieur, un environnement de test oublié, un ancien point d'accès jamais fermé : ce sont les premières cibles d'un outil qui balaie tout ce qu'il trouve.
 

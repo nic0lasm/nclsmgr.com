@@ -31,7 +31,7 @@ The note also lists possible signs of this kind of attack, such as password spra
 
 I draw three consequences for how a project is run.
 
-**The patching deadline becomes a contractual requirement.** For an exposed system, I have the specification and the operations contract state a deadline for applying critical patches, expressed in hours, together with the emergency procedure that goes with it. A deadline that is not written down is not met.
+**The patching deadline becomes a contractual requirement.** For an exposed system, I recommend that the specification and the operations contract state a deadline for applying critical patches, expressed in hours, together with the emergency procedure that goes with it. A deadline that is not written down is not met.
 
 **Exposure is decided at design time.** Every service open to the Internet needs a reason to exist and an owner. An admin interface reachable from outside, a forgotten test environment, an old endpoint never closed: these are the first targets for a tool that sweeps everything it finds.
 
