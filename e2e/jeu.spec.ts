@@ -711,6 +711,8 @@ test("une roue arrachée dans un choc roule seule et la voiture frotte sur son d
     type Jeu = {
       renderer: { setAnimationLoop(f: null): void };
       newGame(charger: boolean): void;
+      god: boolean;
+      police: { crime(): void; setWanted(n: number): void };
       update(dt: number): void;
       addVehicle(v: Voiture): void;
       removeVehicle(v: Voiture): void;
@@ -730,6 +732,10 @@ test("une roue arrachée dans un choc roule seule et la voiture frotte sur son d
     };
     const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
     jeu.renderer.setAnimationLoop(null);
+    // (un héros mort ou arrêté entre deux chocs laisserait la voiture sans conducteur)
+    jeu.god = true;
+    jeu.police.crime = () => {};
+    jeu.police.setWanted = () => {};
     jeu.newGame(false);
     const pause = () => new Promise((r) => setTimeout(r, 0));
     for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
@@ -7235,4 +7241,320 @@ test("une mission ratée reprend au dernier point de contrôle, et la dernière 
   // L'histoire est finie.
   expect(fin.encore, info).toBeNull();
   expect(fin.index, info).toBe(10);
+});
+
+// Tué au milieu d'une activité, avec en plus une panne dans un des systèmes de la ville : le héros
+// revient quand même debout, dans la rue, rien ne reste à l'écran, et les touches répondent. Et la
+// partie se sauvegarde quand on quitte la page.
+test("après une mort en pleine activité, le jeu rend la main, et il se sauvegarde en quittant", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  type Lieu = { x: number; z: number };
+  type Voiture = Lieu & { parked: boolean };
+  type Jeu = {
+    renderer: { setAnimationLoop(f: null): void };
+    newGame(charger: boolean): void;
+    update(dt: number): void;
+    god: boolean;
+    money: number;
+    time: number;
+    vehicles: Voiture[];
+    addVehicle(v: Voiture): void;
+    errors?: Map<string, number>;
+    grid: { reachable(x: number, z: number): boolean };
+    cam: { yaw: number };
+    input: { pressed: Set<string>; down: Set<string>; endFrame(): void };
+    police: { crime(): void; setWanted(n: number): void };
+    news: { update(): void; reset(): void };
+    charges: { plant: unknown; startPlant(p: { kind: string; v: Voiture }): void };
+    hud: { el: { progress: HTMLElement; fade: HTMLElement } };
+    player: Lieu & {
+      dead: boolean;
+      busy: boolean;
+      armor: number;
+      weapon: string;
+      hurt(n: number): void;
+      giveWeapon(id: string, n: number): void;
+    };
+  };
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const pose = await page.evaluate(() => {
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.god = true;
+    jeu.police.crime = () => {};
+    jeu.police.setWanted = () => {};
+    jeu.newGame(false);
+    const pas = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        jeu.update(1 / 60);
+        jeu.input.endFrame();
+      }
+    };
+    pas(30);
+    // La page quittée : la partie est gardée.
+    jeu.money = 1234;
+    window.dispatchEvent(new Event("pagehide"));
+    const garde = Object.keys(localStorage)
+      .filter((k) => k.includes("save"))
+      .map((k) => (JSON.parse(localStorage.getItem(k)!) as { money: number }).money);
+    // Un pain de plastic posé sous une voiture, un système en panne, et il meurt.
+    const pl = jeu.player;
+    const Modele = jeu.vehicles[0].constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    const v = new Modele("citadine", pl.x + 2.2, pl.z, 0);
+    v.parked = true;
+    jeu.addVehicle(v);
+    pl.giveWeapon("c4", 2);
+    pl.weapon = "c4";
+    jeu.charges.startPlant({ kind: "car", v });
+    pas(20);
+    const pendant = {
+      pose: jeu.charges.plant !== null,
+      barre: jeu.hud.el.progress.style.display,
+    };
+    const panne = () => {
+      throw new Error("panne d'essai");
+    };
+    jeu.news.update = panne;
+    jeu.news.reset = panne;
+    const t0 = jeu.time;
+    pas(5);
+    jeu.god = false;
+    pl.armor = 0;
+    pl.hurt(9999);
+    jeu.god = true;
+    return { garde, pendant, avance: jeu.time > t0, mort: pl.dead, x: pl.x, z: pl.z };
+  });
+  expect(pose.garde).toEqual([1234]);
+  expect(pose.pendant.pose).toBe(true);
+  expect(pose.pendant.barre).not.toBe("none");
+  expect(pose.mort).toBe(true);
+  await page.waitForFunction(
+    () => !(window as unknown as { __gtp: Jeu }).__gtp.player.dead,
+    undefined,
+    { timeout: 60_000 },
+  );
+  await page.waitForFunction(
+    () => +(window as unknown as { __gtp: Jeu }).__gtp.hud.el.fade.style.opacity < 0.01,
+    undefined,
+    { timeout: 60_000 },
+  );
+  const fin = await page.evaluate(() => {
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    const pl = jeu.player;
+    const pas = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        jeu.update(1 / 60);
+        jeu.input.endFrame();
+      }
+    };
+    pas(30);
+    const etat = {
+      occupe: !!pl.busy,
+      pose: jeu.charges.plant,
+      barre: jeu.hud.el.progress.style.display,
+      rue: jeu.grid.reachable(pl.x, pl.z),
+      pannes: [...(jeu.errors?.keys() ?? [])],
+    };
+    // Dans les quatre directions : un mur peut être devant lui, pas tout autour.
+    let marche = 0;
+    for (let k = 0; k < 4 && marche < 2; k++) {
+      const x = pl.x;
+      const z = pl.z;
+      jeu.cam.yaw += Math.PI / 2;
+      jeu.input.down.add("KeyW");
+      pas(90);
+      jeu.input.down.delete("KeyW");
+      marche = Math.max(marche, Math.hypot(pl.x - x, pl.z - z));
+    }
+    return { ...etat, marche };
+  });
+  const info = JSON.stringify({ pose, fin });
+  expect(fin.occupe, info).toBe(false);
+  expect(fin.pose, info).toBeNull();
+  expect(fin.barre, info).toBe("none");
+  expect(fin.rue, info).toBe(true);
+  expect(fin.marche, info).toBeGreaterThan(2);
+  // (la seule panne est celle de l'essai)
+  expect(fin.pannes, info).toEqual(["panne d'essai"]);
+});
+
+// Les commandes au vrai clavier : Tab maintenu (l'appareil le répète) ouvre la roue des armes et
+// n'envoie plus la page dans la barre du navigateur ; le M d'un clavier français ouvre la carte ;
+// un geste de trackpad (des dizaines d'événements) ne change d'arme qu'une ou deux fois ; une
+// touche relâchée pendant Cmd ne reste pas enfoncée ; la touche affichée est celle qui agit.
+test("les commandes : roue des armes à Tab maintenu, clavier français, trackpad, touche affichée et page des commandes", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  type Voiture = {
+    x: number;
+    z: number;
+    heading: number;
+    halfW: number;
+    speed: number;
+    driver: unknown;
+    isBoat?: boolean;
+    def: { bike?: boolean };
+  };
+  type Jeu = {
+    renderer: { setAnimationLoop(f: null): void };
+    gfx: { render(): void };
+    newGame(charger: boolean): void;
+    update(dt: number): void;
+    frame(): void;
+    lastT: number;
+    god: boolean;
+    paused: boolean;
+    vehicles: (Voiture & {
+      constructor: new (t: string, x: number, z: number, a: number) => Voiture;
+    })[];
+    addVehicle(v: Voiture): void;
+    police: { crime(): void; setWanted(n: number): void };
+    hud: { mapOpen: boolean };
+    input: { down: Set<string>; wheelOpen?: boolean };
+    player: {
+      x: number;
+      z: number;
+      speed: number;
+      weapon: string;
+      vehicle: unknown;
+      giveWeapon(id: string, n: number): void;
+    };
+  };
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  await page.evaluate(() => {
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    // (l'image n'est pas jugée ici : aucune n'est dessinée)
+    jeu.gfx.render = () => {};
+    jeu.god = true;
+    jeu.police.crime = () => {};
+    jeu.police.setWanted = () => {};
+  });
+  // La page des commandes, par situation.
+  const commandes = page.locator("#title .controls");
+  await expect(commandes.getByRole("tab")).toHaveCount(7);
+  await commandes.getByRole("tab", { name: "Voiture" }).click();
+  await expect(commandes).toContainText("frein à main");
+  await page.locator("#btn-new").click();
+  const pas = (n: number) =>
+    page.evaluate((k) => {
+      const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+      for (let i = 0; i < k; i++) {
+        jeu.lastT = performance.now() - 1000 / 60;
+        jeu.frame();
+      }
+    }, n);
+  const etat = () =>
+    page.evaluate(() => {
+      const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+      return {
+        arme: jeu.player.weapon,
+        pause: jeu.paused,
+        carte: jeu.hud.mapOpen,
+        roue: getComputedStyle(document.getElementById("wheel")!).display !== "none",
+        touches: [...jeu.input.down],
+        vitesse: jeu.player.speed,
+        voiture: jeu.player.vehicle !== null,
+      };
+    });
+  await pas(10);
+  await page.evaluate(() => {
+    const pl = (window as unknown as { __gtp: Jeu }).__gtp.player;
+    for (const arme of ["pistol", "smg", "rifle", "bat"]) pl.giveWeapon(arme, 60);
+  });
+  // 1. La roue : Tab tenu et répété vingt fois, puis la quatrième arme au chiffre.
+  await page.keyboard.down("Tab");
+  for (let i = 0; i < 20; i++) await page.keyboard.down("Tab");
+  await pas(4);
+  const tenue = await etat();
+  expect(tenue.roue, JSON.stringify(tenue)).toBe(true);
+  expect(tenue.pause).toBe(false);
+  await page.keyboard.up("Tab");
+  await pas(4);
+  const lachee = await etat();
+  expect(lachee.roue).toBe(false);
+  expect(lachee.pause).toBe(false);
+  await page.keyboard.press("Digit2");
+  await pas(2);
+  expect((await etat()).arme).toBe("pistol");
+  // 2. Un geste de trackpad : trente événements d'affilée.
+  const changements = await page.evaluate(() => {
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    let n = 0;
+    let avant = jeu.player.weapon;
+    for (let i = 0; i < 30; i++) {
+      const y = i < 6 ? 4 + i * 6 : Math.max(1, 40 - (i - 6) * 1.7);
+      window.dispatchEvent(new WheelEvent("wheel", { deltaY: y, cancelable: true }));
+      jeu.lastT = performance.now() - 1000 / 60;
+      jeu.frame();
+      if (jeu.player.weapon !== avant) n++;
+      avant = jeu.player.weapon;
+    }
+    return n;
+  });
+  expect(changements).toBeGreaterThan(0);
+  expect(changements).toBeLessThan(5);
+  // 3. Le M d'un clavier français (à la place du point-virgule américain).
+  const touche = (code: string, lettre: string) =>
+    page.evaluate(
+      ([c, l]) => {
+        for (const t of ["keydown", "keyup"])
+          document.body.dispatchEvent(
+            new KeyboardEvent(t, { code: c, key: l, bubbles: true, cancelable: true }),
+          );
+      },
+      [code, lettre],
+    );
+  await touche("KeyM", ",");
+  await pas(2);
+  expect((await etat()).carte).toBe(false);
+  await touche("Semicolon", "m");
+  await pas(2);
+  expect((await etat()).carte).toBe(true);
+  await touche("Semicolon", "m");
+  await pas(2);
+  expect((await etat()).carte).toBe(false);
+  // 4. Cmd : macOS ne dit pas que la touche a été relâchée.
+  await page.keyboard.down("KeyW");
+  await page.keyboard.down("Meta");
+  await page.evaluate(() => {
+    window.dispatchEvent(new KeyboardEvent("keyup", { code: "MetaLeft", key: "Meta" }));
+  });
+  await pas(1);
+  expect((await etat()).touches).toEqual([]);
+  await page.keyboard.up("Meta");
+  await page.keyboard.up("KeyW");
+  // 5. À côté d'une voiture, F est affiché, et F y monte. (La circulation arrive peu à peu : la
+  // rue peut être encore vide à cet instant.)
+  const circule = () =>
+    page.evaluate(() =>
+      (window as unknown as { __gtp: Jeu }).__gtp.vehicles.some((v) => !v.isBoat && !v.def.bike),
+    );
+  for (let i = 0; i < 60 && !(await circule()); i++) await pas(30);
+  expect(await circule()).toBe(true);
+  await page.evaluate(() => {
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    const pl = jeu.player;
+    const V = jeu.vehicles.find((v) => !v.isBoat && !v.def.bike)!.constructor;
+    for (const v of jeu.vehicles) if (Math.hypot(v.x - pl.x, v.z - pl.z) < 12) v.x += 400;
+    const v = new V("citadine", pl.x + 1.7, pl.z, 0);
+    jeu.addVehicle(v);
+  });
+  await pas(20);
+  const aide = page.locator("#prompts .row").first();
+  await expect(aide).toContainText("citadine");
+  await expect(aide.locator("kbd")).toHaveText("F");
+  await page.keyboard.press("KeyF");
+  await pas(240);
+  expect((await etat()).voiture).toBe(true);
 });
