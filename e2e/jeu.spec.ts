@@ -7528,7 +7528,14 @@ test("les commandes : roue des armes à Tab maintenu, clavier français, trackpa
   expect((await etat()).touches).toEqual([]);
   await page.keyboard.up("Meta");
   await page.keyboard.up("KeyW");
-  // 5. À côté d'une voiture, F est affiché, et F y monte.
+  // 5. À côté d'une voiture, F est affiché, et F y monte. (La circulation arrive peu à peu : la
+  // rue peut être encore vide à cet instant.)
+  const circule = () =>
+    page.evaluate(() =>
+      (window as unknown as { __gtp: Jeu }).__gtp.vehicles.some((v) => !v.isBoat && !v.def.bike),
+    );
+  for (let i = 0; i < 60 && !(await circule()); i++) await pas(30);
+  expect(await circule()).toBe(true);
   await page.evaluate(() => {
     const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
     const pl = jeu.player;
