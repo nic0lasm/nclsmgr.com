@@ -1,6 +1,6 @@
 ---
 titre: Patching is not enough
-description: Two critical .NET and IIS flaws were exploited as soon as they were fixed, one of them by a worm. What they say about bringing a server back to a safe state.
+description: Two critical .NET and IIS flaws are being actively exploited, one of them by a worm. What they say about bringing a server back to a safe state.
 date: 2026-12-19
 statut: valide
 ---

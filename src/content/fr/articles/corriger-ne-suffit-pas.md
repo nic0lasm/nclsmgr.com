@@ -1,6 +1,6 @@
 ---
 titre: Corriger ne suffit pas
-description: Deux failles critiques de .NET et d'IIS ont été exploitées dès leur correction, l'une par un ver. Ce qu'elles rappellent sur la remise en état d'un serveur.
+description: Deux failles critiques de .NET et d'IIS sont activement exploitées, l'une par un ver. Ce qu'elles rappellent sur la remise en état d'un serveur.
 date: 2026-12-19
 statut: valide
 ---

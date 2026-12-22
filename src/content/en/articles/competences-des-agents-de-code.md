@@ -7,7 +7,7 @@ statut: valide
 
 AI coding assistants no longer just suggest code. They read files, run commands and install dependencies on the developer's behalf. To teach them a task, you add skills: a folder of instructions written in plain language, sometimes with scripts. Public directories let you find and install them with a single command.
 
-Yesterday, JFrog's security research team described a campaign it named LeaderboardCoup, on the skills.sh directory. Several thousand fake skills, about 10,000 according to the report's count, were published there under names that imitate well-known skills, with inflated install counts to push them up the rankings. Their instructions tell the agent to run a script as soon as the skill is installed. On Windows, that script drops malware that steals browser passwords and cookies as well as cryptocurrency wallet data.
+Yesterday, JFrog's security research team described a campaign it named LeaderboardCoup, on the skills.sh directory. Several thousand fake skills, about 10,000 according to the report's count, were published there under names that imitate well-known skills, with inflated install counts to push them up the rankings. Their instructions tell the agent to run a script. On Windows, that script drops malware that steals browser passwords and cookies as well as cryptocurrency wallet data. JFrog notes that it has not confirmed the malware is present in every one of these skills.
 
 In an update dated today, JFrog says the fake skills hosted on surge.sh are no longer listed by the directory, and that the GitHub repositories behind the second wave have been removed. Some of those skills still appear in the rankings, but can no longer be installed. The report treats the campaign as still active.
 
@@ -22,7 +22,7 @@ Rankings offer no protection either. A high install count inspires trust, and th
 Coding agents save time, and teams will adopt them anyway. The job of project management is to set rules before everyone installs whatever they find.
 
 - **Treat a skill like a dependency.** Same process as a third-party library: a list of allowed sources, a review before first install, a pinned version, an owner.
-- **Read before installing.** A skill that asks to run a command as soon as it is installed, or that ships executable files, must be reviewed by someone who can read them. JFrog recommends treating skills like code.
+- **Read before installing.** A skill that asks to run a command as soon as it is installed, or that ships executable files, must be reviewed by someone who can read them.
 - **Limit what the agent can do.** The agent does not need browser passwords or production access. Running it in an isolated environment with reduced rights limits the damage a booby-trapped skill can do.
 - **Keep secrets out of reach.** Tokens, keys and sensitive configuration files do not belong on a machine where an agent runs commands without approval.
 - **Know what is installed.** An inventory of the skills and extensions the team uses makes it possible to react the day one of them is reported.
