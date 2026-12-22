@@ -5882,9 +5882,60 @@ test("le vent soulève les stores bannes et fait claquer leur lambrequin, le cap
     const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
     jeu.renderer.setAnimationLoop(null);
     jeu.newGame(false);
+    // Diagnostic, lu seulement quand une assertion échoue : l'état du jeu à chaque phase et les
+    // appels qui peuvent envoyer le héros à l'intérieur (poste, hôpital, porte), où le vent ne
+    // souffle plus. Deux échecs en CI ont vu le vent tomber à zéro pour les stores et les
+    // guirlandes à la fin de l'essai.
+    const vu = jeu as unknown as {
+      interior: { def?: { id?: string } } | null;
+      wind: { on: boolean; U: number };
+      player: { dead?: boolean; cuffed?: unknown; rag?: unknown };
+      police: { wanted?: number };
+      custody?: { C?: { ph?: string } | null };
+      interiors?: object;
+      arrest?: object;
+    };
+    let phase = "chargement",
+      images = 0;
+    const t0 = performance.now();
+    const etats: Record<string, unknown>[] = [];
+    const appels: Record<string, unknown>[] = [];
+    const releve = () =>
+      etats.push({
+        phase,
+        images,
+        ms: Math.round(performance.now() - t0),
+        interieur: vu.interior ? (vu.interior.def?.id ?? "?") : null,
+        ventOn: vu.wind.on,
+        U: vu.wind.U,
+        mort: !!vu.player.dead,
+        menottes: !!vu.player.cuffed,
+        terre: !!vu.player.rag,
+        recherche: vu.police.wanted ?? 0,
+        garde: vu.custody?.C?.ph ?? null,
+      });
+    const espionne = (o: object | undefined, m: string, nom: string) => {
+      const cible = o as Record<string, unknown> | undefined;
+      const f = cible?.[m];
+      if (!cible || typeof f !== "function") return;
+      cible[m] = function (this: unknown, ...a: unknown[]) {
+        appels.push({ appel: nom, phase, images, ms: Math.round(performance.now() - t0) });
+        return (f as (...b: unknown[]) => unknown).apply(this, a);
+      };
+    };
+    espionne(jeu, "busted", "busted");
+    espionne(jeu, "wasted", "wasted");
+    espionne(jeu, "endLife", "endLife");
+    espionne(jeu, "comeBack", "comeBack");
+    espionne(vu.interiors, "enterNow", "interiors.enterNow");
+    espionne(vu.interiors, "leave", "interiors.leave");
+    espionne(vu.custody, "begin", "custody.begin");
+    espionne(vu.arrest, "begin", "arrest.begin");
+    espionne(vu.player, "startCuffs", "player.startCuffs");
     const pause = () => new Promise((r) => setTimeout(r, 0));
     for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
       jeu.update(1 / 30);
+      images++;
       await pause();
     }
     // (ni blessé ni arrêté pendant la tempête : enfermé au poste, l'horloge saute et les stores
@@ -5901,6 +5952,7 @@ test("le vent soulève les stores bannes et fait claquer leur lambrequin, le cap
       for (let i = 0; i < n; i++) {
         if (f) f();
         jeu.update(1 / 30);
+        images++;
         if (i % 20 === 0) await pause();
       }
     };
@@ -5932,10 +5984,13 @@ test("le vent soulève les stores bannes et fait claquer leur lambrequin, le cap
       return false;
     };
     // 1. Au calme : la toile au repos.
+    phase = "calme";
+    releve();
     const calme = { ...H.awning(i), affiche: affiche() };
     // 2. Une bise de 6 m/s sous la toile : la barre se soulève, la toile se gonfle,
     // le lambrequin est rabattu vers le mur ; sur les rafales les plus fortes on l'entend claquer.
     jeu.wind.set(6, versLeMur, 0.3);
+    phase = "brise";
     let maxi = 0,
       lambrequin = 0;
     await tourner(450, () => {
@@ -5945,14 +6000,17 @@ test("le vent soulève les stores bannes et fait claquer leur lambrequin, le cap
         lambrequin = s.valance;
       }
     });
+    releve();
     const brise = { ...H.awning(i), maxi, lambrequin };
     // 3. Une tempête de 14 m/s : le capteur de la barre fait rentrer le store en une vingtaine
     // de secondes ; rentré, il ne protège plus de la pluie et n'est plus dessiné.
     jeu.wind.set(14, versLeMur, 0.4);
+    phase = "tempête";
     const declenches0 = H.stats.trips;
     await tourner(8 * 30);
     const enroule = H.awning(i).ext;
     await tourner(22 * 30);
+    releve();
     const tempete = {
       ...H.awning(i),
       ferme: !!f.closed,
@@ -5963,13 +6021,16 @@ test("le vent soulève les stores bannes et fait claquer leur lambrequin, le cap
     };
     // 4. Le vent tombe : le capteur le garde rentré douze minutes, puis il ressort.
     jeu.wind.set(0.3, versLeMur, 0.1);
+    phase = "retour au calme";
     await tourner(60);
+    releve();
     const verrou = H.awning(i);
     for (let k = 0; k < 30; k++) {
       jeu.sky.time += 0.01;
       await tourner(2);
     }
     await tourner(30 * 30);
+    releve();
     const ressorti = { ...H.awning(i), ferme: !!f.closed, affiche: affiche() };
     // 5. Les guirlandes : un rideau de stalactites (léger) penche bien plus qu'une guirlande
     // chargée de motifs, par le même vent en travers de la rue.
@@ -5986,6 +6047,7 @@ test("le vent soulève les stores bannes et fait claquer leur lambrequin, le cap
       const s = sp[j] as unknown as { ax: number; az: number; bx: number; bz: number; l: number };
       return Math.atan2((s.bx - s.ax) / s.l, -(s.bz - s.az) / s.l);
     };
+    phase = "guirlandes";
     jeu.wind.set(8, travers(rideau), 0.3);
     await tourner(10);
     const gR = H.string(rideau);
@@ -5997,8 +6059,10 @@ test("le vent soulève les stores bannes et fait claquer leur lambrequin, le cap
     const [b0, b1] = L.of[rideau];
     let prof = 0;
     for (let k = b0; k < b1; k++) prof = Math.max(prof, aSw[k * 4]);
+    releve();
     jeu.wind.set(null);
     return {
+      diagnostic: { etats, appels },
       calme,
       brise,
       tempete,
