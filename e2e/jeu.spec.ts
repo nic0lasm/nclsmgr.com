@@ -783,34 +783,42 @@ test("une roue arrachée dans un choc roule seule et la voiture frotte sur son d
         piece.position.y < 0.45 && !jeu.grid.blocked(piece.position.x, piece.position.z);
       return { v, kmh, parLeChoc, i, piece, course, auSol, axeY };
     };
+    // Le coin sans roue, plus bas que l'autre coin du même essieu, puis la marche arrière sur le
+    // disque : il frotte en étincelles (le conducteur passé par le pare-brise reprend le volant).
+    const reculer = (v: Voiture, i: number, piece: Piece) => {
+      const Vecteur = piece.position.constructor as new () => Point;
+      const coin = (k: number) => v.wheels[k].getWorldPosition(new Vecteur()).y;
+      const autre = i < 2 ? 1 - i : 5 - i;
+      const affaisse = coin(autre) - coin(i);
+      if (jeu.player.vehicle !== v) {
+        jeu.player.x = v.x;
+        jeu.player.z = v.z + 2;
+        jeu.player.enterVehicle(v);
+        for (let j = 0; j < 300 && v.driver !== "player"; j++) jeu.update(1 / 30);
+      }
+      // (le moteur a pu caler dans le choc : il est reparti)
+      v.stalled = false;
+      const etincelles0 = jeu.effects.rimPts ? jeu.effects.rimPts.userData.n : 0;
+      jeu.input.down.add("KeyS");
+      let recul = 0;
+      for (let j = 0; j < 90; j++) {
+        jeu.update(1 / 30);
+        recul = Math.max(recul, v.speed * 3.6);
+      }
+      jeu.input.down.clear();
+      const etincelles = (jeu.effects.rimPts ? jeu.effects.rimPts.userData.n : 0) - etincelles0;
+      return { affaisse, recul, etincelles };
+    };
+    // (rejoué aussi quand la voiture reste coincée contre l'immeuble et ne peut pas reculer)
     let r = await choc();
-    for (let k = 0; k < 2 && r.piece && !(r.course > 0.5 && r.auSol); k++) r = await choc();
-    const { v, kmh, parLeChoc, i, piece, course, auSol, axeY } = r;
-    if (!piece) return { kmh, parLeChoc, arrachee: false };
-    // Le coin sans roue, plus bas que l'autre coin du même essieu.
-    const Vecteur = piece.position.constructor as new () => Point;
-    const coin = (k: number) => v.wheels[k].getWorldPosition(new Vecteur()).y;
-    const autre = i < 2 ? 1 - i : 5 - i;
-    const affaisse = coin(autre) - coin(i);
-    // En marche arrière sur le disque : il frotte en étincelles (le conducteur passé par le
-    // pare-brise reprend le volant).
-    if (jeu.player.vehicle !== v) {
-      jeu.player.x = v.x;
-      jeu.player.z = v.z + 2;
-      jeu.player.enterVehicle(v);
-      for (let j = 0; j < 300 && v.driver !== "player"; j++) jeu.update(1 / 30);
+    let m = r.piece ? reculer(r.v, r.i, r.piece) : null;
+    for (let k = 0; k < 2 && m && !(r.course > 0.5 && r.auSol && m.recul > 15); k++) {
+      r = await choc();
+      m = r.piece ? reculer(r.v, r.i, r.piece) : null;
     }
-    // (le moteur a pu caler dans le choc : il est reparti)
-    v.stalled = false;
-    const etincelles0 = jeu.effects.rimPts ? jeu.effects.rimPts.userData.n : 0;
-    jeu.input.down.add("KeyS");
-    let recul = 0;
-    for (let j = 0; j < 90; j++) {
-      jeu.update(1 / 30);
-      recul = Math.max(recul, v.speed * 3.6);
-    }
-    jeu.input.down.clear();
-    const etincelles = (jeu.effects.rimPts ? jeu.effects.rimPts.userData.n : 0) - etincelles0;
+    const { v, kmh, parLeChoc, course, auSol, axeY } = r;
+    if (!m) return { kmh, parLeChoc, arrachee: false };
+    const { affaisse, recul, etincelles } = m;
     v.repairBody();
     return {
       kmh,
@@ -6356,7 +6364,7 @@ test("les affaires des passants : un sac se balance à la main et sous le vent, 
     type V3 = { x: number; y: number; z: number };
     type Sac = {
       slot: string;
-      sw?: { dev: number; P: V3; live: boolean };
+      sw?: { dev: number; P: V3; A0: V3; live: boolean };
       mesh: { parent: unknown };
     };
     type Pieton = {
@@ -6480,26 +6488,33 @@ test("les affaires des passants : un sac se balance à la main et sous le vent, 
       return m;
     };
     // 1. Debout au calme, puis elle court, puis s'arrête net : le sac en papier se balance.
+    // (le balancement du départ met deux secondes à s'éteindre et un geste relance le sac : on
+    // garde le moment le plus calme)
     await ecart(60);
-    const repos = await ecart(30);
+    let repos = await ecart(30);
+    for (let i = 0; i < 9; i++) repos = Math.min(repos, await ecart(30));
     vitesse = 4.5;
     await ecart(60);
     vitesse = 0;
     const arret = await ecart(40);
-    await ecart(90);
-    // 2. Vent de travers de 12 m/s vers +x : le sac part sous le vent.
-    const versX = () => (sac.sw ? sac.sw.P.x - jo.x : 0);
+    await ecart(240);
+    // 2. Vent de travers de 12 m/s vers +x : le sac part sous le vent. (Moyennes sur quatre
+    // secondes, soit plusieurs balancements.)
+    // (mesuré depuis la main qui le tient, qui bouge elle aussi)
+    const versX = () => (sac.sw ? sac.sw.P.x - sac.sw.A0.x : 0);
     let calme = 0;
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 240; i++) {
       image();
-      calme += versX() / 20;
+      calme += versX() / 240;
+      if (i % 10 === 0) await pause();
     }
     jeu.wind.set(12, 0, 0.2);
     await ecart(90);
     let venteux = 0;
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 240; i++) {
       image();
-      venteux += versX() / 30;
+      venteux += versX() / 240;
+      if (i % 10 === 0) await pause();
     }
     jeu.wind.set(0.2, 0, 0.1);
     await ecart(60);
