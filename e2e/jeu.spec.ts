@@ -5180,6 +5180,8 @@ test("sous la neige les pelouses blanchissent avant la chaussée, une voiture y 
     type Jeu = {
       renderer: { setAnimationLoop(f: null): void };
       newGame(charger: boolean): void;
+      police: { crime(...a: unknown[]): void; setWanted(...a: unknown[]): void };
+      god: boolean;
       update(dt: number): void;
       addVehicle(v: Voiture): void;
       removeVehicle(v: Voiture): void;
@@ -5216,6 +5218,11 @@ test("sous la neige les pelouses blanchissent avant la chaussée, une voiture y 
     };
     const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
     jeu.renderer.setAnimationLoop(null);
+    // (ni blessé ni recherché pendant l'essai, dès avant la partie : un témoin qui appelait déjà
+    // la police suffisait à le faire menotter)
+    jeu.god = true;
+    jeu.police.crime = () => {};
+    jeu.police.setWanted = () => {};
     jeu.newGame(false);
     const pause = () => new Promise((r) => setTimeout(r, 0));
     for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
@@ -5393,7 +5400,7 @@ test("à l'aube de décembre les pare-brise des voitures garées sont givrés pa
     type Jeu = {
       renderer: { setAnimationLoop(f: null): void };
       newGame(charger: boolean): void;
-      police: { crime(...a: unknown[]): void };
+      police: { crime(...a: unknown[]): void; setWanted(...a: unknown[]): void };
       god: boolean;
       update(dt: number): void;
       addVehicle(v: Voiture): void;
@@ -5416,16 +5423,18 @@ test("à l'aube de décembre les pare-brise des voitures garées sont givrés pa
     };
     const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
     jeu.renderer.setAnimationLoop(null);
+    // (ni blessé ni recherché pendant l'essai, dès avant la partie : un témoin qui appelait déjà
+    // la police suffisait à le faire menotter : la
+    // voiture perd son conducteur et les essuie-glaces s'arrêtent)
+    jeu.god = true;
+    jeu.police.crime = () => {};
+    jeu.police.setWanted = () => {};
     jeu.newGame(false);
     const pause = () => new Promise((r) => setTimeout(r, 0));
     for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
       jeu.update(1 / 30);
       await pause();
     }
-    // (ni blessé ni arrêté en cours d'essai : le héros emmené, la voiture perd son conducteur et
-    // les essuie-glaces s'arrêtent)
-    jeu.god = true;
-    jeu.police.crime = () => {};
     const F = jeu.frost,
       M = jeu.weather,
       N = jeu.snow;
