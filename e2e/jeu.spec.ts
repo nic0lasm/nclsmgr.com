@@ -5210,6 +5210,7 @@ test("sous la neige les pelouses blanchissent avant la chaussée, une voiture y 
         heading: number;
         stamina: number;
         health: number;
+        rag: unknown;
         enterVehicle(v: Voiture): void;
         exitVehicle(force?: boolean): void;
         vehicle: unknown;
@@ -5317,10 +5318,19 @@ test("sous la neige les pelouses blanchissent avant la chaussée, une voiture y 
     for (let i = 0; i < 30; i++) jeu.update(1 / 30);
     // 3. À pied vers le nord pendant 4 s : rue nue, puis 20 cm de neige.
     const pl = jeu.player;
-    const marcher = async (d: number) => {
+    // (la circulation est tenue hors de la rue pendant toute la marche : une voiture qui s'y
+    // engageait renversait le héros, et sa chute comptait dans la distance)
+    const videRue = () => {
       for (const v of [...jeu.vehicles])
-        if (!v.isBoat && Math.abs(v.x - 14.5) < 14 && v.z > -390 && v.z < -200)
+        if (!v.isBoat && Math.abs(v.x - 14.5) < 14 && v.z > -420 && v.z < -200)
           jeu.removeVehicle(v);
+    };
+    const marcher = async (d: number) => {
+      // (relevé d'abord, s'il était à terre)
+      for (let i = 0; i < 300 && (i < 10 || pl.rag); i++) {
+        videRue();
+        jeu.update(1 / 30);
+      }
       N.test = d ? [{ x0: 8, x1: 21, z0: -380, z1: -200, d }] : null;
       pl.x = 14.5;
       pl.z = -372;
@@ -5332,6 +5342,7 @@ test("sous la neige les pelouses blanchissent avant la chaussée, une voiture y 
       const p0 = N.stats.prints,
         z0 = pl.z;
       for (let i = 0; i < 240; i++) {
+        if (i % 10 === 0) videRue();
         jeu.cam.yaw = Math.PI;
         jeu.input.down.clear();
         jeu.input.down.add("KeyW");
