@@ -4604,6 +4604,9 @@ test("une voiture lancée dans une flaque l'éclabousse sur le passant, l'eau la
       removeVehicle(v: Voiture): void;
       input: { down: Set<string> };
       vehicles: Voiture[];
+      god: boolean;
+      police: { crime(...a: unknown[]): void; setWanted(...a: unknown[]): void };
+      wind: { set(U: number, a: number, sig: number): void };
       weather: { setMode(m: string): void; wet: number; rain: number };
       puddles: {
         test: Rect[] | null;
@@ -4622,6 +4625,9 @@ test("une voiture lancée dans une flaque l'éclabousse sur le passant, l'eau la
     };
     const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
     jeu.renderer.setAnimationLoop(null);
+    jeu.god = true;
+    jeu.police.crime = () => {};
+    jeu.police.setWanted = () => {};
     jeu.newGame(false);
     const pause = () => new Promise((r) => setTimeout(r, 0));
     for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
@@ -4631,6 +4637,8 @@ test("une voiture lancée dans une flaque l'éclabousse sur le passant, l'eau la
     const P = jeu.puddles,
       M = jeu.weather;
     M.setMode("nuageux");
+    // (ni blessé ni recherché, et air calme : le vent de travers pousse la voiture hors de sa ligne)
+    jeu.wind.set(0, 0, 0);
     // Les vraies flaques : sur la rue droite de x = 14,5 (250 m vers le nord), une chaussée
     // détrempée en a, une chaussée sèche aucune.
     const flaques = (mouille: number) => {
@@ -4657,7 +4665,7 @@ test("une voiture lancée dans une flaque l'éclabousse sur le passant, l'eau la
       cap: number,
     ) => Voiture;
     // Une berline lancée vers le nord ; de l'eau posée devant elle (rectangles), z0 l'entrée.
-    const lancer = async (
+    const essayer = async (
       kmh: number,
       eau: Rect[],
       freiner: boolean,
@@ -4675,6 +4683,7 @@ test("une voiture lancée dans une flaque l'éclabousse sur le passant, l'eau la
       for (let i = 0; i < 20; i++) jeu.update(1 / 30);
       P.test = eau;
       let entre: { x: number; z: number; heading: number; v: number } | null = null,
+        ecart = 0,
         arret = -1,
         apres = -1;
       for (let i = 0; i < 1500; i++) {
@@ -4683,9 +4692,11 @@ test("une voiture lancée dans une flaque l'éclabousse sur le passant, l'eau la
         jeu.input.down.delete("KeyA");
         jeu.input.down.delete("KeyD");
         if (!entre && v.speed * 3.6 < kmh) jeu.input.down.add("KeyW");
-        // (le conducteur tient sa ligne : écart prévu dans 0,8 s)
+        // (le conducteur tient sa ligne : écart prévu dans 0,8 s ; il ne touche plus au volant dans
+        // les 20 derniers mètres, un coup de volant juste avant de freiner mettait la voiture en
+        // travers et c'est un mur qui l'arrêtait)
         const prevu = v.x - 14.5 + Math.sin(v.heading) * v.speed * 0.8;
-        if (!entre && v.speed > 3 && Math.abs(prevu) > 0.08)
+        if (!entre && v.z < -282 && v.speed > 3 && Math.abs(prevu) > 0.08)
           jeu.input.down.add(prevu > 0 ? "KeyD" : "KeyA");
         if (!entre && v.z > -262) entre = { x: v.x, z: v.z, heading: v.heading, v: v.speed * 3.6 };
         if (entre && freiner) jeu.input.down.add("KeyS");
@@ -4696,6 +4707,7 @@ test("une voiture lancée dans une flaque l'éclabousse sur le passant, l'eau la
               jeu.removeVehicle(o);
         jeu.update(1 / 60);
         garder(v);
+        if (entre && v.speed > 1) ecart = Math.max(ecart, Math.abs(Math.sin(v.heading)));
         if (i % 30 === 0) await pause();
         if (entre && freiner && v.speed < 0.3) {
           arret = v.z - entre.z;
@@ -4708,7 +4720,13 @@ test("une voiture lancée dans une flaque l'éclabousse sur le passant, l'eau la
       }
       jeu.input.down.clear();
       P.test = null;
-      return { v, entre: entre!, arret, perte: entre!.v - apres };
+      return { v, entre: entre!, arret, ecart, perte: entre!.v - apres };
+    };
+    // (une course où la voiture est partie en travers ne mesure rien : elle est rejouée)
+    const lancer = async (...course: Parameters<typeof essayer>) => {
+      let r = await essayer(...course);
+      for (let i = 0; i < 4 && r.ecart > 0.35; i++) r = await essayer(...course);
+      return r;
     };
     // 1. 20 m de 15 mm d'eau en travers de la rue, abordés à 70 km/h en roue libre, un passant
     // au bord.
@@ -5210,6 +5228,7 @@ test("sous la neige les pelouses blanchissent avant la chaussée, une voiture y 
         heading: number;
         stamina: number;
         health: number;
+        rag: unknown;
         enterVehicle(v: Voiture): void;
         exitVehicle(force?: boolean): void;
         vehicle: unknown;
@@ -5317,10 +5336,19 @@ test("sous la neige les pelouses blanchissent avant la chaussée, une voiture y 
     for (let i = 0; i < 30; i++) jeu.update(1 / 30);
     // 3. À pied vers le nord pendant 4 s : rue nue, puis 20 cm de neige.
     const pl = jeu.player;
-    const marcher = async (d: number) => {
+    // (la circulation est tenue hors de la rue pendant toute la marche : une voiture qui s'y
+    // engageait renversait le héros, et sa chute comptait dans la distance)
+    const videRue = () => {
       for (const v of [...jeu.vehicles])
-        if (!v.isBoat && Math.abs(v.x - 14.5) < 14 && v.z > -390 && v.z < -200)
+        if (!v.isBoat && Math.abs(v.x - 14.5) < 14 && v.z > -420 && v.z < -200)
           jeu.removeVehicle(v);
+    };
+    const marcher = async (d: number) => {
+      // (relevé d'abord, s'il était à terre)
+      for (let i = 0; i < 300 && (i < 10 || pl.rag); i++) {
+        videRue();
+        jeu.update(1 / 30);
+      }
       N.test = d ? [{ x0: 8, x1: 21, z0: -380, z1: -200, d }] : null;
       pl.x = 14.5;
       pl.z = -372;
@@ -5332,6 +5360,7 @@ test("sous la neige les pelouses blanchissent avant la chaussée, une voiture y 
       const p0 = N.stats.prints,
         z0 = pl.z;
       for (let i = 0; i < 240; i++) {
+        if (i % 10 === 0) videRue();
         jeu.cam.yaw = Math.PI;
         jeu.input.down.clear();
         jeu.input.down.add("KeyW");
@@ -7085,4 +7114,125 @@ test("la carte graphique lâche la page : le jeu se recharge et la partie repren
   expect(apres.etat).toBe("play");
   expect(apres.argent).toBe(4321);
   expect(Math.hypot(apres.x - avant.x, apres.z - avant.z)).toBeLessThan(2);
+});
+
+// Mission ratée : on la reprend au dernier point de contrôle au lieu de tout refaire depuis le bar
+// de Lulu. Et la finale, qui plantait à l'approche du Baron, va jusqu'au bout.
+test("une mission ratée reprend au dernier point de contrôle, et la dernière mission se termine", async ({
+  page,
+}) => {
+  test.setTimeout(420_000);
+  type Lieu = { x: number; z: number };
+  type Homme = Lieu & { dead: boolean; damage(n: number, par: string): void };
+  type Active = {
+    step: number;
+    def: { id: string };
+    d: { boss: Lieu & { health: number; maxHealth: number }; baron: Lieu; goons: Homme[] };
+  };
+  type Jeu = {
+    renderer: { setAnimationLoop(f: null): void };
+    newGame(charger: boolean): void;
+    update(dt: number): void;
+    god: boolean;
+    money: number;
+    paused: boolean;
+    errors?: Map<string, number>;
+    input: { pressed: Set<string>; endFrame(): void };
+    police: { crime(): void; setWanted(n: number): void };
+    player: Lieu & {
+      dead: boolean;
+      armor: number;
+      vehicle: unknown;
+      hurt(n: number): void;
+      exitVehicle(force: boolean): void;
+    };
+    retry: { open: boolean; keys(entrees: unknown): void };
+    missions: { index: number; active: Active | null; start(i: number): void };
+  };
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const pose = await page.evaluate(() => {
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.god = true;
+    jeu.police.crime = () => {};
+    jeu.police.setWanted = () => {};
+    jeu.newGame(false);
+    const pas = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        jeu.update(1 / 60);
+        jeu.input.endFrame();
+      }
+    };
+    pas(30);
+    jeu.missions.index = 9;
+    jeu.missions.start(9);
+    // (le briefing, passé à la touche Entrée)
+    for (let i = 0; i < 40 && jeu.missions.active?.step === 0; i++) {
+      jeu.input.pressed.add("Enter");
+      pas(2);
+    }
+    // (la voiture du Baron hors d'état : ses gros bras sortent, nouveau point de contrôle)
+    const boss = jeu.missions.active!.d.boss;
+    boss.health = boss.maxHealth * 0.4;
+    pas(5);
+    const etape = jeu.missions.active!.step;
+    const pl = jeu.player;
+    const lieu = { x: pl.x, z: pl.z, argent: jeu.money, etape };
+    pl.x += 12;
+    jeu.god = false;
+    pl.armor = 0;
+    pl.hurt(9999);
+    jeu.god = true;
+    return { ...lieu, mort: pl.dead, active: jeu.missions.active !== null };
+  });
+  expect(pose.etape).toBe(3);
+  expect(pose.mort).toBe(true);
+  expect(pose.active).toBe(false);
+  // L'écran noir, et le choix.
+  const ecran = page.locator("#retry");
+  await expect(ecran).toBeVisible({ timeout: 60_000 });
+  await expect(ecran).toContainText("La chute du Baron");
+  await ecran.getByText("Reprendre au point de contrôle").click();
+  await expect(ecran).toBeHidden();
+  const fin = await page.evaluate(() => {
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    const pl = jeu.player;
+    const a = jeu.missions.active;
+    const reprise = {
+      etape: a?.step,
+      gros: a?.d.goons.length ?? 0,
+      mort: pl.dead,
+      pause: jeu.paused,
+      x: pl.x,
+      z: pl.z,
+      argent: jeu.money,
+    };
+    // Les gros bras à terre, le Baron rejoint à pied, son arrestation écoutée jusqu'au bout.
+    for (let i = 0; i < 400 && jeu.missions.active; i++) {
+      const m = jeu.missions.active;
+      if (m.step === 3) for (const p of m.d.goons) if (!p.dead) p.damage(500, "player");
+      if (m.step === 4) {
+        if (pl.vehicle) pl.exitVehicle(true);
+        pl.x = m.d.baron.x + 1;
+        pl.z = m.d.baron.z;
+      }
+      if (m.step === 6) jeu.input.pressed.add("Enter");
+      for (let k = 0; k < 3; k++) {
+        jeu.update(1 / 60);
+        jeu.input.endFrame();
+      }
+    }
+    return { reprise, index: jeu.missions.index, encore: jeu.missions.active?.step ?? null };
+  });
+  const info = JSON.stringify({ pose, fin });
+  expect(fin.reprise.etape, info).toBe(3);
+  expect(fin.reprise.gros, info).toBeGreaterThan(0);
+  expect(fin.reprise.mort, info).toBe(false);
+  expect(fin.reprise.pause, info).toBe(false);
+  expect(fin.reprise.argent, info).toBe(pose.argent);
+  expect(Math.hypot(fin.reprise.x - pose.x, fin.reprise.z - pose.z), info).toBeLessThan(5);
+  // L'histoire est finie.
+  expect(fin.encore, info).toBeNull();
+  expect(fin.index, info).toBe(10);
 });
