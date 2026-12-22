@@ -711,6 +711,8 @@ test("une roue arrachée dans un choc roule seule et la voiture frotte sur son d
     type Jeu = {
       renderer: { setAnimationLoop(f: null): void };
       newGame(charger: boolean): void;
+      god: boolean;
+      police: { crime(): void; setWanted(n: number): void };
       update(dt: number): void;
       addVehicle(v: Voiture): void;
       removeVehicle(v: Voiture): void;
@@ -730,6 +732,10 @@ test("une roue arrachée dans un choc roule seule et la voiture frotte sur son d
     };
     const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
     jeu.renderer.setAnimationLoop(null);
+    // (un héros mort ou arrêté entre deux chocs laisserait la voiture sans conducteur)
+    jeu.god = true;
+    jeu.police.crime = () => {};
+    jeu.police.setWanted = () => {};
     jeu.newGame(false);
     const pause = () => new Promise((r) => setTimeout(r, 0));
     for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
