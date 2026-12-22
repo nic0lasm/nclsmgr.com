@@ -2872,7 +2872,14 @@ test("un pare-chocs arraché pend, racle la route en étincelles et reste sur la
       removeVehicle(v: Voiture): void;
       input: { down: Set<string> };
       vehicles: Voiture[];
-      player: { x: number; z: number; enterVehicle(v: Voiture): void };
+      player: {
+        x: number;
+        z: number;
+        vehicle: Voiture | null;
+        enterVehicle(v: Voiture): void;
+      };
+      god: boolean;
+      police: { crime: unknown };
       bodies: { ready: boolean; broken?: boolean };
       effects: { rimPts?: { visible: boolean } };
       grid: { blocked(x: number, z: number): boolean };
@@ -2880,6 +2887,9 @@ test("un pare-chocs arraché pend, racle la route en étincelles et reste sur la
     const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
     jeu.renderer.setAnimationLoop(null);
     jeu.newGame(false);
+    // (ni blessure ni arrestation : seul le pare-chocs est jugé)
+    jeu.god = true;
+    jeu.police.crime = () => {};
     const pause = () => new Promise((r) => setTimeout(r, 0));
     for (let i = 0; i < 600 && !jeu.bodies.ready && !jeu.bodies.broken; i++) {
       jeu.update(1 / 30);
@@ -2920,7 +2930,14 @@ test("un pare-chocs arraché pend, racle la route en étincelles et reste sur la
     for (let j = 0; j < 60; j++) jeu.update(1 / 30);
     const penche = avant.a;
     const pendant = v.parts.length;
-    // Marche arrière : le bout pendant traîne sur la chaussée.
+    // Marche arrière : le bout pendant traîne sur la chaussée. À 70 km/h, le conducteur passe une
+    // fois sur trois par le pare-brise : il reprend le volant.
+    if (jeu.player.vehicle !== v) {
+      jeu.player.x = v.x;
+      jeu.player.z = v.z + 2;
+      jeu.player.enterVehicle(v);
+      for (let j = 0; j < 300 && v.driver !== "player"; j++) jeu.update(1 / 30);
+    }
     v.stalled = false;
     v.health = Math.max(v.health, 400);
     let traine = 0,
