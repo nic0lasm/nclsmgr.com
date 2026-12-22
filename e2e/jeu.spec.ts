@@ -7237,6 +7237,149 @@ test("une mission ratée reprend au dernier point de contrôle, et la dernière 
   expect(fin.index, info).toBe(10);
 });
 
+// Tué au milieu d'une activité, avec en plus une panne dans un des systèmes de la ville : le héros
+// revient quand même debout, dans la rue, rien ne reste à l'écran, et les touches répondent. Et la
+// partie se sauvegarde quand on quitte la page.
+test("après une mort en pleine activité, le jeu rend la main, et il se sauvegarde en quittant", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  type Lieu = { x: number; z: number };
+  type Voiture = Lieu & { parked: boolean };
+  type Jeu = {
+    renderer: { setAnimationLoop(f: null): void };
+    newGame(charger: boolean): void;
+    update(dt: number): void;
+    god: boolean;
+    money: number;
+    time: number;
+    vehicles: Voiture[];
+    addVehicle(v: Voiture): void;
+    errors?: Map<string, number>;
+    grid: { reachable(x: number, z: number): boolean };
+    cam: { yaw: number };
+    input: { pressed: Set<string>; down: Set<string>; endFrame(): void };
+    police: { crime(): void; setWanted(n: number): void };
+    news: { update(): void; reset(): void };
+    charges: { plant: unknown; startPlant(p: { kind: string; v: Voiture }): void };
+    hud: { el: { progress: HTMLElement; fade: HTMLElement } };
+    player: Lieu & {
+      dead: boolean;
+      busy: boolean;
+      armor: number;
+      weapon: string;
+      hurt(n: number): void;
+      giveWeapon(id: string, n: number): void;
+    };
+  };
+  await page.goto(CHEMIN_JEU);
+  await expect(page.locator("#btn-new")).toBeVisible({ timeout: 120_000 });
+  const pose = await page.evaluate(() => {
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    jeu.renderer.setAnimationLoop(null);
+    jeu.god = true;
+    jeu.police.crime = () => {};
+    jeu.police.setWanted = () => {};
+    jeu.newGame(false);
+    const pas = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        jeu.update(1 / 60);
+        jeu.input.endFrame();
+      }
+    };
+    pas(30);
+    // La page quittée : la partie est gardée.
+    jeu.money = 1234;
+    window.dispatchEvent(new Event("pagehide"));
+    const garde = Object.keys(localStorage)
+      .filter((k) => k.includes("save"))
+      .map((k) => (JSON.parse(localStorage.getItem(k)!) as { money: number }).money);
+    // Un pain de plastic posé sous une voiture, un système en panne, et il meurt.
+    const pl = jeu.player;
+    const Modele = jeu.vehicles[0].constructor as new (
+      type: string,
+      x: number,
+      z: number,
+      cap: number,
+    ) => Voiture;
+    const v = new Modele("citadine", pl.x + 2.2, pl.z, 0);
+    v.parked = true;
+    jeu.addVehicle(v);
+    pl.giveWeapon("c4", 2);
+    pl.weapon = "c4";
+    jeu.charges.startPlant({ kind: "car", v });
+    pas(20);
+    const pendant = {
+      pose: jeu.charges.plant !== null,
+      barre: jeu.hud.el.progress.style.display,
+    };
+    const panne = () => {
+      throw new Error("panne d'essai");
+    };
+    jeu.news.update = panne;
+    jeu.news.reset = panne;
+    const t0 = jeu.time;
+    pas(5);
+    jeu.god = false;
+    pl.armor = 0;
+    pl.hurt(9999);
+    jeu.god = true;
+    return { garde, pendant, avance: jeu.time > t0, mort: pl.dead, x: pl.x, z: pl.z };
+  });
+  expect(pose.garde).toEqual([1234]);
+  expect(pose.pendant.pose).toBe(true);
+  expect(pose.pendant.barre).not.toBe("none");
+  expect(pose.mort).toBe(true);
+  await page.waitForFunction(
+    () => !(window as unknown as { __gtp: Jeu }).__gtp.player.dead,
+    undefined,
+    { timeout: 60_000 },
+  );
+  await page.waitForFunction(
+    () => +(window as unknown as { __gtp: Jeu }).__gtp.hud.el.fade.style.opacity < 0.01,
+    undefined,
+    { timeout: 60_000 },
+  );
+  const fin = await page.evaluate(() => {
+    const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
+    const pl = jeu.player;
+    const pas = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        jeu.update(1 / 60);
+        jeu.input.endFrame();
+      }
+    };
+    pas(30);
+    const etat = {
+      occupe: !!pl.busy,
+      pose: jeu.charges.plant,
+      barre: jeu.hud.el.progress.style.display,
+      rue: jeu.grid.reachable(pl.x, pl.z),
+      pannes: [...(jeu.errors?.keys() ?? [])],
+    };
+    // Dans les quatre directions : un mur peut être devant lui, pas tout autour.
+    let marche = 0;
+    for (let k = 0; k < 4 && marche < 2; k++) {
+      const x = pl.x;
+      const z = pl.z;
+      jeu.cam.yaw += Math.PI / 2;
+      jeu.input.down.add("KeyW");
+      pas(90);
+      jeu.input.down.delete("KeyW");
+      marche = Math.max(marche, Math.hypot(pl.x - x, pl.z - z));
+    }
+    return { ...etat, marche };
+  });
+  const info = JSON.stringify({ pose, fin });
+  expect(fin.occupe, info).toBe(false);
+  expect(fin.pose, info).toBeNull();
+  expect(fin.barre, info).toBe("none");
+  expect(fin.rue, info).toBe(true);
+  expect(fin.marche, info).toBeGreaterThan(2);
+  // (la seule panne est celle de l'essai)
+  expect(fin.pannes, info).toEqual(["panne d'essai"]);
+});
+
 // Les commandes au vrai clavier : Tab maintenu (l'appareil le répète) ouvre la roue des armes et
 // n'envoie plus la page dans la barre du navigateur ; le M d'un clavier français ouvre la carte ;
 // un geste de trackpad (des dizaines d'événements) ne change d'arme qu'une ou deux fois ; une
