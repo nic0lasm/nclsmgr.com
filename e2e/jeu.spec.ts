@@ -506,8 +506,12 @@ test("une voiture lancée dans un mur se plie à l'avant", async ({ page }) => {
     // La même rue droite vers l'ouest : un immeuble la ferme vers x = 0,75.
     const X = 95,
       Z = -104.4;
-    for (const v of [...jeu.vehicles])
-      if (!v.isBoat && Math.abs(v.z - Z) < 7 && v.x < X + 10 && v.x > -5) jeu.removeVehicle(v);
+    const degager = (sauf: Voiture | null) => {
+      for (const v of [...jeu.vehicles])
+        if (v !== sauf && !v.isBoat && Math.abs(v.z - Z) < 9 && v.x < X + 10 && v.x > -5)
+          jeu.removeVehicle(v);
+    };
+    degager(null);
     const v = new Modele("berline", X, Z, (3 * Math.PI) / 2);
     jeu.addVehicle(v);
     jeu.player.x = X;
@@ -524,6 +528,8 @@ test("une voiture lancée dans un mur se plie à l'avant", async ({ page }) => {
     // Z tenu après le choc lance le démarreur, qui peut faire repartir le
     // moteur avant l'arrêt : le calage se relève à chaque pas.)
     for (; i < 450 && !(kmh > 50 && v.speed < 2.5); i++) {
+      // (la rue reste vide : un bus engagé entre-temps prenait le choc à la place du mur)
+      degager(v);
       jeu.update(1 / 30);
       kmh = Math.max(kmh, v.speed * 3.6);
       xChoc = v.x;
@@ -3133,40 +3139,46 @@ test("une voiture au pas pousse un passant puis le renverse, roule sur un corps,
     // 3. Un corps étendu en travers de la chaussée ; la voiture arrive à 30 km/h, une roue dans
     // l'axe du bassin. (Un corps tombé dans l'axe de la roue glisse sous la caisse au lieu d'être
     // franchi : on rejoue la chute, au plus 5 fois, jusqu'à ce qu'il tombe en travers.)
-    degager();
-    let mort = passant(X, Z + 14);
-    for (let tour = 0; tour < 5; tour++) {
-      if (tour > 0) mort = passant(X, Z + 14);
-      pl.x = X + 4;
-      pl.z = Z + 10;
-      mort.damage(500, null, "bullet");
-      for (let i = 0; i < 400 && !(mort.rag && !mort.rag.rag); i++) {
-        jeu.update(1 / 60);
-        if (i % 20 === 0) await pause();
-      }
-      const r = mort.rag;
-      if (!r || !r.pp || !r.headP) break;
-      const dx = Math.abs(r.pp.x - r.headP.x),
-        dz = Math.abs(r.pp.z - r.headP.z);
-      if (dx > 0.5 * dz || tour === 4) break;
+    const rouler = async () => {
       degager();
-    }
-    const fige = !!(mort.rag && !mort.rag.rag);
-    const bassin =
-      mort.rag && mort.rag.pp ? { x: mort.rag.pp.x, z: mort.rag.pp.z } : { x: X, z: Z + 14 };
-    const v3 = await auVolant(bassin.x + 0.78, Z - 4);
-    let reveille = false,
-      passe = false;
-    for (let i = 0; i < 300 && !passe; i++) {
-      if (v3.speed < 8.5) jeu.input.down.add("KeyW");
-      else jeu.input.down.delete("KeyW");
-      jeu.update(1 / 60);
-      if (mort.rag && mort.rag.rag) reveille = true;
-      passe = v3.z > bassin.z + 4;
-      if (i % 10 === 0) await pause();
-    }
-    const bosses = v3.bodyBumps || 0;
-    await descendre(v3);
+      let mort = passant(X, Z + 14);
+      for (let tour = 0; tour < 5; tour++) {
+        if (tour > 0) mort = passant(X, Z + 14);
+        pl.x = X + 4;
+        pl.z = Z + 10;
+        mort.damage(500, null, "bullet");
+        for (let i = 0; i < 400 && !(mort.rag && !mort.rag.rag); i++) {
+          jeu.update(1 / 60);
+          if (i % 20 === 0) await pause();
+        }
+        const r = mort.rag;
+        if (!r || !r.pp || !r.headP) break;
+        const dx = Math.abs(r.pp.x - r.headP.x),
+          dz = Math.abs(r.pp.z - r.headP.z);
+        if (dx > 0.5 * dz || tour === 4) break;
+        degager();
+      }
+      const fige = !!(mort.rag && !mort.rag.rag);
+      const bassin =
+        mort.rag && mort.rag.pp ? { x: mort.rag.pp.x, z: mort.rag.pp.z } : { x: X, z: Z + 14 };
+      const v3 = await auVolant(bassin.x + 0.78, Z - 4);
+      let reveille = false,
+        passe = false;
+      for (let i = 0; i < 300 && !passe; i++) {
+        if (v3.speed < 8.5) jeu.input.down.add("KeyW");
+        else jeu.input.down.delete("KeyW");
+        jeu.update(1 / 60);
+        if (mort.rag && mort.rag.rag) reveille = true;
+        passe = v3.z > bassin.z + 4;
+        if (i % 10 === 0) await pause();
+      }
+      const bosses = v3.bodyBumps || 0;
+      await descendre(v3);
+      return { fige, reveille, passe, bosses };
+    };
+    // (il arrive que le corps ait tourné assez pour que la roue passe à côté : scène rejouée)
+    let corps = await rouler();
+    for (let k = 0; k < 2 && !corps.bosses; k++) corps = await rouler();
     // 4. Un passant lancé à 32 km/h vers un autre, 3 m plus loin.
     degager();
     pl.x = X - 8;
@@ -3185,7 +3197,7 @@ test("une voiture au pas pousse un passant puis le renverse, roule sur un corps,
     return {
       pas,
       vite,
-      corps: { fige, reveille, passe, bosses },
+      corps,
       foule: { renverse, blessure: santeCible - cible.health },
     };
   });
@@ -5608,10 +5620,13 @@ test("par un matin froid et humide les pots d'échappement fument blanc, un mote
       player: {
         x: number;
         z: number;
+        vehicle: Voiture | null;
         enterVehicle(v: Voiture): void;
         exitVehicle(force?: boolean): void;
       };
       bodies: { ready: boolean; broken?: boolean };
+      god: boolean;
+      police: { crime(...a: unknown[]): void };
     };
     const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
     jeu.renderer.setAnimationLoop(null);
@@ -5621,6 +5636,9 @@ test("par un matin froid et humide les pots d'échappement fument blanc, un mote
       jeu.update(1 / 30);
       await pause();
     }
+    // (ni blessé ni recherché pendant l'essai : la police sortirait le héros de la voiture)
+    jeu.god = true;
+    jeu.police.crime = () => {};
     const E = jeu.exhaust;
     jeu.sky.date = new Date(2026, 11, 18, 12);
     jeu.sky.time = 8.5;
@@ -5639,8 +5657,8 @@ test("par un matin froid et humide les pots d'échappement fument blanc, un mote
     let v: Voiture | null = null;
     const degager = () => {
       for (const o of [...jeu.vehicles])
-        if (!o.isBoat && o !== v && Math.abs(o.x - 14.5) < 14 && o.z > -420 && o.z < -330)
-          jeu.removeVehicle(o);
+        // (toute autre voiture à moins de 60 m : seules les bouffées de v doivent compter)
+        if (!o.isBoat && o !== v && Math.hypot(o.x - 14.5, o.z + 377.5) < 60) jeu.removeVehicle(o);
     };
     // (la caméra derrière la voiture, qui la regarde : seuls les pots vus fument)
     const camera = () => {
@@ -5652,6 +5670,8 @@ test("par un matin froid et humide les pots d'échappement fument blanc, un mote
         if (i % 10 === 0) degager();
         if (f) f();
         if (v) v.vx = v.vz = 0;
+        // (le héros reste au volant : sorti par un passant ou un agent, le moteur s'arrêterait)
+        if (v && jeu.player.vehicle !== v) jeu.player.enterVehicle(v);
         jeu.update(1 / 60);
         camera();
         if (i % 30 === 0) await pause();
@@ -6418,7 +6438,7 @@ test("les affaires des passants : un sac se balance à la main et sous le vent, 
         on: boolean;
         count: number;
         byKind: Record<string, number>;
-        ours: { d: Piece; kind: string }[];
+        ours: { d: Piece; kind: string; owner: unknown }[];
         throwMesh(m: unknown, kind: string, v: V3, s: V3, owner: unknown): Piece | null;
       };
       partner: { make(x: number, z: number, tenue: object, nom: string): Pieton };
@@ -6544,7 +6564,8 @@ test("les affaires des passants : un sac se balance à la main et sous le vent, 
     const restes = jo.h.carry.filter((c) => c.slot === "handL" || c.slot === "side").length;
     await images(240);
     const objets = jeu.belongings.ours
-      .filter((o) => o.kind === "paperbag" || o.kind === "handbag")
+      // (les sacs de Jo seulement : un autre passant renversé ailleurs lâche aussi les siens)
+      .filter((o) => o.owner === jo && (o.kind === "paperbag" || o.kind === "handbag"))
       .map((o) => (o.d.piece ? { y: o.d.piece.position.y, dz: o.d.piece.position.z - L.z } : null))
       .filter((o): o is { y: number; dz: number } => !!o);
     // 4. Un parapluie ouvert au sol, puis une tempête de 14 m/s vers +z : il s'envole sous le vent.
