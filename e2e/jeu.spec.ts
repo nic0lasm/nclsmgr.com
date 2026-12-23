@@ -7419,7 +7419,7 @@ test("les commandes : roue des armes à Tab maintenu, clavier français, trackpa
     addVehicle(v: Voiture): void;
     police: { crime(): void; setWanted(n: number): void };
     hud: { mapOpen: boolean };
-    input: { down: Set<string>; wheelOpen?: boolean };
+    input: { down: Set<string>; wheelOpen?: boolean; lock(): void };
     player: {
       x: number;
       z: number;
@@ -7439,6 +7439,11 @@ test("les commandes : roue des armes à Tab maintenu, clavier français, trackpa
     jeu.god = true;
     jeu.police.crime = () => {};
     jeu.police.setWanted = () => {};
+    // Le vrai clic sur « Nouvelle partie » permet au jeu de capturer la souris. Chromium sans
+    // écran répond à cette capture par un flot de mouvements de souris (plus de 30 000 par
+    // seconde) qui sature le fil principal : chaque touche attend son tour, et sous la charge de
+    // la CI les appuis sur Tab dépassaient le délai du test. Rien ici ne dépend de la capture.
+    jeu.input.lock = () => {};
   });
   // La page des commandes, par situation.
   const commandes = page.locator("#title .controls");
@@ -7446,6 +7451,7 @@ test("les commandes : roue des armes à Tab maintenu, clavier français, trackpa
   await commandes.getByRole("tab", { name: "Voiture" }).click();
   await expect(commandes).toContainText("frein à main");
   await page.locator("#btn-new").click();
+  expect(await page.evaluate(() => document.pointerLockElement)).toBeNull();
   const pas = (n: number) =>
     page.evaluate((k) => {
       const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
