@@ -1,0 +1,63 @@
+name: Messages
+
+# Le dépôt n'a qu'un auteur. Relit les commits de chaque PR et ceux qui arrivent sur main,
+# et à part le titre et la description des PR.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Sur une PR, seul le dernier état compte. Sur main, chaque poussée est relue.
+concurrency:
+  group: messages-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  commits:
+    name: Auteur et messages des commits
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Tout l'historique des commits, sans le contenu des anciens fichiers.
+          fetch-depth: 0
+          filter: blob:none
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Vérifier les commits
+        # Les valeurs passent par l'environnement, jamais dans le script.
+        env:
+          COMMITS_DEBUT: ${{ github.event.pull_request.base.sha || github.event.before }}
+          COMMITS_FIN: ${{ github.event.pull_request.head.sha || github.event.after }}
+          AUTEUR_ID: ${{ github.event.pull_request.user.id }}
+          AUTEUR_LOGIN: ${{ github.event.pull_request.user.login }}
+          PROPRIETAIRE_ID: ${{ github.repository_owner_id }}
+          PROPRIETAIRE_LOGIN: ${{ github.repository_owner }}
+        run: >-
+          node --experimental-strip-types --disable-warning=ExperimentalWarning
+          --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/verifier-messages.mts
+
+  pr:
+    name: Titre et description de la PR
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Vérifier le titre et la description
+        env:
+          TITRE_PR: ${{ github.event.pull_request.title }}
+          DESCRIPTION_PR: ${{ github.event.pull_request.body }}
+        run: >-
+          node --experimental-strip-types --disable-warning=ExperimentalWarning
+          --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/verifier-messages.mts
