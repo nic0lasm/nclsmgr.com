@@ -2863,6 +2863,9 @@ test("un pare-chocs arraché pend, racle la route en étincelles et reste sur la
     type Voiture = {
       x: number;
       z: number;
+      vx: number;
+      vz: number;
+      heading: number;
       speed: number;
       health: number;
       forwardSpeed: number;
@@ -2942,6 +2945,15 @@ test("un pare-chocs arraché pend, racle la route en étincelles et reste sur la
     for (let j = 0; j < 60; j++) jeu.update(1 / 30);
     const penche = avant.a;
     const pendant = v.parts.length;
+    // Le choc laisse la voiture contre l'immeuble, et le jeu refuse d'arracher une pièce qui
+    // tomberait dans un mur : on la remet dans l'axe de la rue, loin des façades.
+    const degage = () => {
+      v.x = 26;
+      v.z = Z;
+      v.heading = (3 * Math.PI) / 2;
+      v.vx = v.vz = 0;
+    };
+    degage();
     // Marche arrière : le bout pendant traîne sur la chaussée. À 70 km/h, le conducteur passe une
     // fois sur trois par le pare-brise : il reprend le volant.
     if (jeu.player.vehicle !== v) {
@@ -2964,6 +2976,10 @@ test("un pare-chocs arraché pend, racle la route en étincelles et reste sur la
       if (j % 8 === 0) await pause();
     }
     jeu.input.down.clear();
+    const recul = { x: v.x, z: v.z, cale: v.stalled, auVolant: jeu.player.vehicle === v };
+    // (abîmée, elle recule de travers et peut finir contre une autre façade)
+    degage();
+    jeu.update(1 / 30);
     if (avant.state !== 3) v.tearBumper(avant, 1.5);
     for (let j = 0; j < 150; j++) {
       jeu.update(1 / 30);
@@ -2977,6 +2993,7 @@ test("un pare-chocs arraché pend, racle la route en étincelles et reste sur la
       penche,
       traine,
       etincelles,
+      recul,
       arrache: avant.state === 3,
       sorte: p ? p.it.kind : null,
       hauteur: piece ? piece.y : 99,
@@ -2997,7 +3014,7 @@ test("un pare-chocs arraché pend, racle la route en étincelles et reste sur la
   expect(essai.traine, JSON.stringify(essai)).toBeGreaterThan(10);
   expect(essai.etincelles).toBeGreaterThan(5);
   // Arraché, c'est une pièce posée sur la chaussée, hors des murs, qui a quitté la voiture.
-  expect(essai.arrache).toBe(true);
+  expect(essai.arrache, JSON.stringify(essai)).toBe(true);
   expect(essai.sorte).toBe("bumper");
   expect(essai.hauteur, JSON.stringify(essai)).toBeLessThan(0.45);
   expect(essai.dansUnMur).toBe(false);
