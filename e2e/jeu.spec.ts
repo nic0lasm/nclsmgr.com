@@ -7515,9 +7515,16 @@ test("les commandes : roue des armes à Tab maintenu, clavier français, trackpa
     const jeu = (window as unknown as { __gtp: Jeu }).__gtp;
     let n = 0;
     let avant = jeu.player.weapon;
+    // Le jeu reconnaît un geste à l'écart entre ses événements (timeStamp). Les images sont
+    // simulées ici, pas le temps : chaque événement reçoit l'instant d'une image à 60 par seconde,
+    // sinon une machine chargée espace les événements de plus de 180 ms et chacun devient un
+    // nouveau cran.
+    const t0 = performance.now();
     for (let i = 0; i < 30; i++) {
       const y = i < 6 ? 4 + i * 6 : Math.max(1, 40 - (i - 6) * 1.7);
-      window.dispatchEvent(new WheelEvent("wheel", { deltaY: y, cancelable: true }));
+      const molette = new WheelEvent("wheel", { deltaY: y, cancelable: true });
+      Object.defineProperty(molette, "timeStamp", { value: t0 + (i * 1000) / 60 });
+      window.dispatchEvent(molette);
       jeu.lastT = performance.now() - 1000 / 60;
       jeu.frame();
       if (jeu.player.weapon !== avant) n++;
