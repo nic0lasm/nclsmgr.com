@@ -134,7 +134,7 @@ nclsmgr.com {
 	# hachage par celui d'un mot de passe d'essai (PRALINE_HACHAGE). Il couvre aussi le prototype
 	# (/praline/next) et ses tuiles.
 	basic_auth @praline bcrypt "Gran Theft Praline" {
-		nico {$PRALINE_HACHAGE:$2a$11$rJ5rKfev8gMt6ARSkQUxWei386Ulppxuba/YO4ZDeALrB7cmcHuuO}
+		nico {$PRALINE_HACHAGE:$2a$11$VtDItsOFzC4B0NVVH/K7W.riuQk6RX/djCLbta2wK/B6qmILcVh5.}
 	}
 	@pralineJeu {
 		path /praline /praline/*
