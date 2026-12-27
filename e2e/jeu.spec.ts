@@ -5923,6 +5923,9 @@ test("le vent soulève les stores bannes et fait claquer leur lambrequin, le cap
       }
     }
     const f = A.list[i];
+    // (la partie commence à la date du jour : un dimanche, les stores partent rentrés et celui-ci
+    // ressort à la vitesse de son moteur)
+    for (let k = 0; k < 60 && H.awning(i).ext < 1; k++) await tourner(30);
     // (le vent souffle vers la façade : il s'engouffre sous la toile)
     const versLeMur = Math.atan2(-f.nz, -f.nx);
     const affiche = () => {
